@@ -1,0 +1,8 @@
+{
+  "name": "NivasDirect",
+  "description": "Zero-broker rental, paying guest, and shared accommodation platform across India and for NRIs, with Leave & License delegation to administrators, tenant verification, document vault, and non-escrow tracking.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

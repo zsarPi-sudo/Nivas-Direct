@@ -1,0 +1,358 @@
+{
+  "entities": {
+    "AdminMember": {
+      "title": "AdminMember",
+      "description": "Approved platform administrator or paralegal staff record.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "subRole": { "type": "string", "enum": ["Super Admin", "Paralegal", "Field Registrar", "Compliance Officer", "Verification Officer"] },
+        "approvedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "subRole", "approvedBy", "createdAt"]
+    },
+    "AdminRegistrationRequest": {
+      "title": "AdminRegistrationRequest",
+      "description": "Admin-side staff registration request requiring explicit confirmation by an existing Admin.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "applicantUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "applicantName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "applicantEmail": { "type": "string", "maxLength": 160 },
+        "phone": { "type": "string", "maxLength": 32 },
+        "requestedSubRole": { "type": "string", "enum": ["Paralegal", "Field Registrar", "Compliance Officer", "Verification Officer"] },
+        "credentialRef": { "type": "string", "minLength": 3, "maxLength": 80 },
+        "jurisdictionCity": { "type": "string", "minLength": 2, "maxLength": 64 },
+        "notes": { "type": "string", "maxLength": 500 },
+        "status": { "type": "string", "enum": ["pending_approval", "approved", "rejected"] },
+        "reviewedBy": { "type": "string", "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "applicantUid", "applicantName", "applicantEmail", "phone", "requestedSubRole", "credentialRef", "jurisdictionCity", "notes", "status", "createdAt", "updatedAt"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Public-safe user role (tenant or owner) and verification state.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "role": { "type": "string", "enum": ["owner", "tenant"] },
+        "isNRI": { "type": "boolean" },
+        "verificationStatus": { "type": "string", "enum": ["unverified", "pending", "verified"] },
+        "antiBrokerAccepted": { "type": "boolean" },
+        "disclaimerAccepted": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "role", "isNRI", "verificationStatus", "antiBrokerAccepted", "disclaimerAccepted", "createdAt", "updatedAt"]
+    },
+    "UserPrivateContact": {
+      "title": "UserPrivateContact",
+      "description": "Isolated PII contact details for a user.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 160 },
+        "phone": { "type": "string", "maxLength": 32 },
+        "city": { "type": "string", "maxLength": 64 },
+        "country": { "type": "string", "maxLength": 64 },
+        "pushEnabled": { "type": "boolean" },
+        "emailAlertsEnabled": { "type": "boolean" },
+        "smsAlertsEnabled": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "phone", "city", "country", "pushEnabled", "emailAlertsEnabled", "smsAlertsEnabled", "updatedAt"]
+    },
+    "Listing": {
+      "title": "Listing",
+      "description": "Direct owner-listed property with definition, nature, features, and formal conveyancing schedule.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "propertyCode": { "type": "string", "maxLength": 32 },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "isNRIProperty": { "type": "boolean" },
+        "title": { "type": "string", "minLength": 4, "maxLength": 120 },
+        "city": { "type": "string", "minLength": 2, "maxLength": 50 },
+        "locality": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "state": { "type": "string", "minLength": 2, "maxLength": 50 },
+        "premisesType": { "type": "string", "enum": ["Apartment", "Paying Guest (PG)", "Shared Co-Living", "Independent House", "Commercial Studio", "Commercial Office", "Retail Shop / Showroom", "Warehouse / Godown", "Coworking / Managed Desk", "Service Apartment", "Farmhouse / Agricultural"] },
+        "natureCategory": { "type": "string", "enum": ["Residential", "Shared / PG", "Commercial", "Landed / Estate"] },
+        "furnishing": { "type": "string", "enum": ["Furnished", "Semi-Furnished", "Unfurnished"] },
+        "carpetAreaSqFt": { "type": "number" },
+        "bedroomsBhk": { "type": "string", "maxLength": 32 },
+        "floorInfo": { "type": "string", "maxLength": 64 },
+        "availableFrom": { "type": "string", "maxLength": 32 },
+        "monthlyRentInr": { "type": "number" },
+        "depositInr": { "type": "number" },
+        "tenantPreference": { "type": "string", "enum": ["Any", "Family", "Working Professionals", "Students"] },
+        "agreementMode": { "type": "string", "enum": ["Leave & License", "Registered Lease", "PG Occupancy License", "Service Occupancy"] },
+        "ownerVerified": { "type": "boolean" },
+        "antiBrokerDeclared": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["active", "under_review", "removed_broker", "leased"] },
+        "reportCount": { "type": "number" },
+        "imageUrl": { "type": "string", "maxLength": 300 },
+        "description": { "type": "string", "maxLength": 2000 },
+        "features": { "type": "array" },
+        "propertySchedule": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "propertyCode", "ownerId", "ownerName", "isNRIProperty", "title", "city", "locality", "state", "premisesType", "natureCategory", "furnishing", "carpetAreaSqFt", "bedroomsBhk", "floorInfo", "availableFrom", "monthlyRentInr", "depositInr", "tenantPreference", "agreementMode", "ownerVerified", "antiBrokerDeclared", "status", "reportCount", "imageUrl", "description", "features", "propertySchedule", "createdAt", "updatedAt"]
+    },
+    "Deal": {
+      "title": "Deal",
+      "description": "Direct owner-tenant deal revolving around a property, delegated to Admin for physical execution.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "listingId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "propertyCode": { "type": "string", "maxLength": 32 },
+        "propertyTitle": { "type": "string", "maxLength": 120 },
+        "city": { "type": "string", "maxLength": 50 },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerName": { "type": "string", "maxLength": 80 },
+        "tenantId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tenantName": { "type": "string", "maxLength": 80 },
+        "monthlyRentInr": { "type": "number" },
+        "depositInr": { "type": "number" },
+        "tenureMonths": { "type": "number" },
+        "startDate": { "type": "string", "maxLength": 32 },
+        "endDate": { "type": "string", "maxLength": 32 },
+        "rentDueDay": { "type": "number" },
+        "isNRIOwner": { "type": "boolean" },
+        "delegationType": { "type": "string", "enum": ["Leave & License Registration", "PG License & Verification", "Renewal / Addendum", "Termination & Revocation"] },
+        "status": { "type": "string", "enum": ["delegated_to_admin", "tenant_verification", "drafting_deed", "biometric_registration", "active_registered", "notice_served", "terminated_closed"] },
+        "policeVerificationStatus": { "type": "string", "enum": ["pending", "submitted", "acknowledged"] },
+        "disclaimerAccepted": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "listingId", "propertyCode", "propertyTitle", "city", "ownerId", "ownerName", "tenantId", "tenantName", "monthlyRentInr", "depositInr", "tenureMonths", "startDate", "endDate", "rentDueDay", "isNRIOwner", "delegationType", "status", "policeVerificationStatus", "disclaimerAccepted", "createdAt", "updatedAt"]
+    },
+    "DealMessage": {
+      "title": "DealMessage",
+      "description": "Direct owner-tenant-admin secure message within a property deal.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderName": { "type": "string", "maxLength": 80 },
+        "senderRole": { "type": "string", "enum": ["owner", "tenant", "admin"] },
+        "body": { "type": "string", "minLength": 1, "maxLength": 1500 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "senderId", "senderName", "senderRole", "body", "createdAt"]
+    },
+    "DealDocument": {
+      "title": "DealDocument",
+      "description": "Document vault entry for Leave & License, police verification, NOCs, and deeds.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "docType": { "type": "string", "enum": ["Leave & License Deed", "Police Verification Ack", "Stamp Duty Receipt", "Society NOC", "Consent Letter", "Termination Deed", "NRI TDS Form 197"] },
+        "uploadedBy": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "issuerRole": { "type": "string", "enum": ["admin", "owner", "tenant"] },
+        "status": { "type": "string", "enum": ["draft_prepared", "under_review", "executed_handed_over"] },
+        "referenceCode": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "docType", "uploadedBy", "issuerRole", "status", "referenceCode", "createdAt"]
+    },
+    "DealRequest": {
+      "title": "DealRequest",
+      "description": "Premises improvement, consent, NOC, document obtainment, or termination request.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "requesterId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "requesterRole": { "type": "string", "enum": ["owner", "tenant"] },
+        "category": { "type": "string", "enum": ["Premises Improvement", "Document Obtainment", "Society / Utility NOC", "Sub-License / Guest Consent", "Termination Notice"] },
+        "title": { "type": "string", "minLength": 3, "maxLength": 120 },
+        "details": { "type": "string", "minLength": 3, "maxLength": 800 },
+        "status": { "type": "string", "enum": ["requested", "owner_approved", "delegated_to_admin", "completed", "declined"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "requesterId", "requesterRole", "category", "title", "details", "status", "createdAt", "updatedAt"]
+    },
+    "PaymentEntry": {
+      "title": "PaymentEntry",
+      "description": "Non-escrow optional payment checklist entry tracking direct owner-tenant settlement.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "label": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "dueDate": { "type": "string", "maxLength": 32 },
+        "amountInr": { "type": "number" },
+        "tenantMarkedPaid": { "type": "boolean" },
+        "ownerConfirmedReceived": { "type": "boolean" },
+        "referenceNote": { "type": "string", "maxLength": 120 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "label", "dueDate", "amountInr", "tenantMarkedPaid", "ownerConfirmedReceived", "referenceNote", "updatedAt"]
+    },
+    "DepositOperation": {
+      "title": "DepositOperation",
+      "description": "Non-escrow property security deposit operation tracking (confirmation, top-up, deduction proposal, refund settlement).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "listingId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "propertyTitle": { "type": "string", "maxLength": 120 },
+        "opType": { "type": "string", "enum": ["initial_deposit_tracking", "topup_request", "deduction_proposal", "refund_settlement"] },
+        "agreedDepositInr": { "type": "number" },
+        "topUpInr": { "type": "number" },
+        "proposedDeductionInr": { "type": "number" },
+        "deductionReason": { "type": "string", "maxLength": 300 },
+        "netRefundableInr": { "type": "number" },
+        "tenantConfirmed": { "type": "boolean" },
+        "ownerConfirmed": { "type": "boolean" },
+        "adminVerified": { "type": "boolean" },
+        "settlementRef": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "enum": ["pending", "owner_confirmed", "dual_confirmed", "deduction_proposed", "refund_initiated", "settled_closed"] },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "listingId", "propertyTitle", "opType", "agreedDepositInr", "topUpInr", "proposedDeductionInr", "deductionReason", "netRefundableInr", "tenantConfirmed", "ownerConfirmed", "adminVerified", "settlementRef", "status", "updatedAt"]
+    },
+    "PropertyFormSubmission": {
+      "title": "PropertyFormSubmission",
+      "description": "Role-specific statutory or operational form submission tied to a property deal.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "listingId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "propertyTitle": { "type": "string", "maxLength": 120 },
+        "submitterId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "submitterName": { "type": "string", "maxLength": 80 },
+        "submitterRole": { "type": "string", "enum": ["owner", "tenant", "admin"] },
+        "formKind": { "type": "string", "minLength": 3, "maxLength": 100 },
+        "referenceCode": { "type": "string", "maxLength": 64 },
+        "summary": { "type": "string", "minLength": 4, "maxLength": 800 },
+        "status": { "type": "string", "enum": ["submitted", "reviewed_by_owner", "processed_by_admin"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "listingId", "propertyTitle", "submitterId", "submitterName", "submitterRole", "formKind", "referenceCode", "summary", "status", "createdAt"]
+    },
+    "ListingReport": {
+      "title": "ListingReport",
+      "description": "Anti-broker and fraud report submitted by a user for admin moderation.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "listingId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reporterId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reason": { "type": "string", "enum": ["Suspected Broker / Intermediary", "Broker Pooling", "Fake / Misleading Photos", "Fraudulent Deposit Demand", "Already Occupied / Stale"] },
+        "notes": { "type": "string", "maxLength": 500 },
+        "status": { "type": "string", "enum": ["open", "removed_listing", "dismissed"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "listingId", "reporterId", "reason", "notes", "status", "createdAt"]
+    },
+    "ReminderAlert": {
+      "title": "ReminderAlert",
+      "description": "Upcoming rent due, lease renewal, or status notification alert.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "dealId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "alertType": { "type": "string", "enum": ["Rent Due Reminder", "Lease Renewal Window", "Status Update", "Police Verification Alert", "NRI TDS Compliance"] },
+        "channel": { "type": "string", "enum": ["push", "email", "sms"] },
+        "title": { "type": "string", "maxLength": 120 },
+        "message": { "type": "string", "maxLength": 400 },
+        "dueDate": { "type": "string", "maxLength": 32 },
+        "delivered": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "dealId", "alertType", "channel", "title", "message", "dueDate", "delivered", "createdAt"]
+    },
+    "FeedbackReview": {
+      "title": "FeedbackReview",
+      "description": "Client feedback and verified review for zero-broker direct property transactions.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "authorCapacity": { "type": "string", "enum": ["Property Owner", "NRI Landlord", "Tenant / PG Guest", "Admin Client"] },
+        "city": { "type": "string", "minLength": 2, "maxLength": 50 },
+        "propertyType": { "type": "string", "enum": ["Apartment", "Paying Guest (PG)", "Shared Co-Living", "Independent House", "Commercial Studio", "Commercial Office", "Retail Shop / Showroom", "Warehouse / Godown", "Coworking / Managed Desk", "Service Apartment", "Farmhouse / Agricultural"] },
+        "rating": { "type": "number" },
+        "headline": { "type": "string", "minLength": 4, "maxLength": 120 },
+        "comment": { "type": "string", "minLength": 10, "maxLength": 800 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "authorId", "authorName", "authorCapacity", "city", "propertyType", "rating", "headline", "comment", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/AdminMember" },
+      "description": "Approved admin & paralegal allowlist keyed by UID."
+    },
+    "/adminRegistrations/{regId}": {
+      "schema": { "$ref": "#/entities/AdminRegistrationRequest" },
+      "description": "Pending and processed admin-side staff registrations awaiting existing admin confirmation."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User public-safe role (owner or tenant) and verification profile."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/UserPrivateContact" },
+      "description": "Isolated PII contact details and alert preferences."
+    },
+    "/listings/{listingId}": {
+      "schema": { "$ref": "#/entities/Listing" },
+      "description": "Direct owner-posted properties with definitions, schedules, and features."
+    },
+    "/deals/{dealId}": {
+      "schema": { "$ref": "#/entities/Deal" },
+      "description": "Direct owner-tenant agreements delegated to Admin Desk for physical execution."
+    },
+    "/deals/{dealId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/DealMessage" },
+      "description": "Secure deal messaging thread."
+    },
+    "/deals/{dealId}/documents/{docId}": {
+      "schema": { "$ref": "#/entities/DealDocument" },
+      "description": "Deal document vault entries."
+    },
+    "/deals/{dealId}/requests/{requestId}": {
+      "schema": { "$ref": "#/entities/DealRequest" },
+      "description": "Consents, premises improvement, NOC, and termination requests."
+    },
+    "/deals/{dealId}/payments/{paymentId}": {
+      "schema": { "$ref": "#/entities/PaymentEntry" },
+      "description": "Optional non-escrow rent confirmation ledger."
+    },
+    "/deals/{dealId}/depositOps/{opId}": {
+      "schema": { "$ref": "#/entities/DepositOperation" },
+      "description": "Non-escrow property security deposit operation tracking."
+    },
+    "/deals/{dealId}/forms/{formId}": {
+      "schema": { "$ref": "#/entities/PropertyFormSubmission" },
+      "description": "Role-specific statutory and operational form submissions tied to a property deal."
+    },
+    "/listingReports/{reportId}": {
+      "schema": { "$ref": "#/entities/ListingReport" },
+      "description": "Fake, fraud, and broker reports for admin moderation."
+    },
+    "/reminders/{reminderId}": {
+      "schema": { "$ref": "#/entities/ReminderAlert" },
+      "description": "Automated reminder and status alert audit trail."
+    },
+    "/reviews/{reviewId}": {
+      "schema": { "$ref": "#/entities/FeedbackReview" },
+      "description": "Verified client feedback and reviews."
+    }
+  }
+}
