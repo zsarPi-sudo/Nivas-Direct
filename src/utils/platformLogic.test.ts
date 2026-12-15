@@ -5,13 +5,18 @@ import {
   calculateIndianStampDuty,
   canAccessRoleView,
   canAdvanceDealStatus,
+  canProceedWithChecklist,
   computeNetRefundableDeposit,
   computeUpcomingReminders,
   filterListings,
   formatInr,
+  isDeveloperEmail,
+  isSafeHttpUrl,
   validateAcceptanceChecklist,
   validateAdminRegistration,
+  validateAdvertiserAdInput,
   validateAntiBrokerListing,
+  validateBusinessInquiryInput,
   validateFeedbackReview,
   validateUniqueRegistration,
 } from './platformLogic';
@@ -464,7 +469,7 @@ test('validateUniqueRegistration blocks duplicate email, normalized phone, KYC r
   );
 });
 
-test('calculateIndianStampDuty computes Maharashtra Art. 36A and multi-state statutory duties accurately', () => {
+test('calculateIndianStampDuty computes Dec 2026 Maharashtra, Karnataka, UP, Delhi & Tamil Nadu rules with entities & steps', () => {
   // Maharashtra 11m @ Rs 50,000/mo + Rs 1,00,000 refundable deposit -> base = 5,50,000 + round(1,00,000*0.1*(11/12))=9167 -> 5,59,167 * 0.25% = 1,398 -> ceil to 100 = 1,400 + 1,000 reg + 300 dhc
   const mh = calculateIndianStampDuty({
     state: 'Maharashtra',
@@ -479,6 +484,47 @@ test('calculateIndianStampDuty computes Maharashtra Art. 36A and multi-state sta
   assert.equal(mh.stampDutyInr, 1400);
   assert.equal(mh.registrationFeeInr, 1000);
   assert.equal(mh.totalStatutoryCostInr, 2700);
+  assert.equal(mh.effectiveAsOf, 'December 2026');
+  assert.ok(mh.entitiesUsed.length >= 4);
+  assert.ok(mh.calculationSteps.length >= 3);
+  assert.ok(mh.legalConsultationNote.includes('zsarfreelance@gmail.com'));
+
+  // Karnataka 11m Residential cap at Rs 500 under Art. 30 vs Commercial uncapped
+  const kaRes = calculateIndianStampDuty({
+    state: 'Karnataka',
+    propertyCategory: 'Residential / PG',
+    localityTier: 'Urban / Metro',
+    tenureMonths: 11,
+    monthlyRentInr: 45000,
+    refundableDepositInr: 200000,
+    nonRefundableDepositInr: 0,
+  });
+  assert.equal(kaRes.stampDutyInr, 500);
+  assert.equal(kaRes.compulsoryRegistration, false);
+
+  const kaCom = calculateIndianStampDuty({
+    state: 'Karnataka',
+    propertyCategory: 'Commercial',
+    localityTier: 'Urban / Metro',
+    tenureMonths: 11,
+    monthlyRentInr: 45000,
+    refundableDepositInr: 200000,
+    nonRefundableDepositInr: 0,
+  });
+  assert.ok(kaCom.stampDutyInr > 500);
+
+  // Uttar Pradesh Sec. 9 Rent Slab 2025-2026 (<= ₹2L/yr @ 24 months => ₹1,500)
+  const upSlab = calculateIndianStampDuty({
+    state: 'Uttar Pradesh',
+    propertyCategory: 'Residential / PG',
+    localityTier: 'Urban / Metro',
+    tenureMonths: 24,
+    monthlyRentInr: 15000,
+    refundableDepositInr: 30000,
+    nonRefundableDepositInr: 0,
+  });
+  assert.equal(upSlab.stampDutyInr, 1500);
+  assert.equal(upSlab.compulsoryRegistration, true);
 
   // Delhi 11m nominal Rs 100
   const dl11 = calculateIndianStampDuty({
@@ -612,4 +658,55 @@ test('buildUserExportPayload scopes records strictly to the requesting user role
   });
   assert.equal(impersonatingExport.deals.length, 0);
 });
+
+test('checklist progression lock, safe URL validator, developer gating, ad & business validation enforce strict invariants', () => {
+  assert.deepEqual(canProceedWithChecklist([true, true, false]), { ready: false, remainingCount: 1 });
+  assert.deepEqual(canProceedWithChecklist([true, true, true]), { ready: true, remainingCount: 0 });
+
+  assert.equal(isSafeHttpUrl('https://partner.example.in/offer?utm=nivas'), true);
+  assert.equal(isSafeHttpUrl('javascript:alert(1)'), false);
+  assert.equal(isSafeHttpUrl('data:text/html,<h1>x</h1>'), false);
+
+  assert.equal(isDeveloperEmail('zsarfreelance@gmail.com'), true);
+  assert.equal(isDeveloperEmail('ZSARFREELANCE@GMAIL.COM '), true);
+  assert.equal(isDeveloperEmail('rohan.paralegal@nivasdirect.in'), false);
+  assert.equal(isDeveloperEmail(''), false);
+
+  assert.equal(
+    validateAdvertiserAdInput({
+      advertiserName: 'HomeShield Insurance',
+      headline: 'Zero-Broker Home Contents Cover for Tenants',
+      description: 'Protect appliances and deposits with instant digital policy issuance.',
+      targetUrl: 'javascript:void(0)',
+      ctaLabel: 'Explore',
+      placement: 'browse_banner',
+    }).valid,
+    false
+  );
+  assert.equal(
+    validateAdvertiserAdInput({
+      advertiserName: 'HomeShield Insurance',
+      headline: 'Zero-Broker Home Contents Cover for Tenants',
+      description: 'Protect appliances and deposits with instant digital policy issuance.',
+      targetUrl: 'https://homeshield.example.in',
+      ctaLabel: 'Learn More',
+      placement: 'browse_banner',
+    }).valid,
+    true
+  );
+
+  assert.equal(
+    validateBusinessInquiryInput({
+      contactName: 'Aditi Rao',
+      companyName: 'FinServe Ads',
+      email: 'aditi@finserve.in',
+      phone: '+91 98200 11223',
+      category: 'Advertiser / Ad Agency',
+      targetSection: 'Browse Sponsored Strip',
+      message: 'We would like a monthly sponsorship slot for NRI tax advisory services.',
+    }).valid,
+    true
+  );
+});
+
 

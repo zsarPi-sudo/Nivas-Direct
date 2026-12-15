@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
   collection,
+  deleteDoc,
   doc,
   getDoc,
   getDocs,
@@ -42,10 +43,13 @@ import type {
   AcceptanceChecklistState,
   AdminRegistrationRequest,
   AdminSubRole,
+  AdvertiserAd,
   AlertChannel,
   AppLanguage,
   AssistantSuggestedFilters,
   AuthSessionUser,
+  BusinessInquiry,
+  BusinessPartnerCategory,
   Deal,
   DealDocument,
   DealMessage,
@@ -57,6 +61,8 @@ import type {
   HistoryRecord,
   Listing,
   ListingReport,
+  OfflineSyncQueueItem,
+  OfflineSyncStatus,
   PaymentEntry,
   PoliceVerificationStatus,
   PropertyFormSubmission,
@@ -66,11 +72,24 @@ import type {
   RequestCategory,
   UserRole,
 } from './types/domain';
+import { useOnlineStatus } from './hooks/useOnlineStatus';
 import { t } from './utils/i18n';
+import {
+  clearOfflineSyncStorage,
+  enqueueOfflineAction,
+  loadOfflineQueueFromStorage,
+  markSyncComplete,
+  markSyncFailed,
+  OFFLINE_LAST_SYNC_STORAGE_KEY,
+  saveOfflineQueueToStorage,
+} from './utils/offlineSync';
 import {
   buildUserExportPayload,
   computeNetRefundableDeposit,
   DEAL_STATUS_LABELS,
+  isDeveloperEmail,
+  validateAcceptanceChecklist,
+  validateAdvertiserAdInput,
 } from './utils/platformLogic';
 import { AssistantChatWidget } from './components/AssistantChatWidget';
 import { BrandLogo } from './components/BrandLogo';
@@ -141,6 +160,8 @@ interface PersistedState {
   reports: ListingReport[];
   reminders: ReminderAlert[];
   historyRecords: HistoryRecord[];
+  ads: AdvertiserAd[];
+  businessInquiries: BusinessInquiry[];
   adminInspectionRole: UserRole;
   firebaseProfileRole: 'tenant' | 'owner';
   language: AppLanguage;
@@ -181,6 +202,8 @@ function loadInitialState(): PersistedState {
     reports: INITIAL_REPORTS,
     reminders: INITIAL_REMINDERS,
     historyRecords: INITIAL_HISTORY,
+    ads: [],
+    businessInquiries: [],
     adminInspectionRole: 'admin',
     firebaseProfileRole: 'tenant',
     language: 'en',
@@ -221,6 +244,10 @@ function loadInitialState(): PersistedState {
         Array.isArray(parsed.reviews) && parsed.reviews.length > 0
           ? parsed.reviews
           : defaults.reviews,
+      ads: Array.isArray(parsed.ads) ? parsed.ads : defaults.ads,
+      businessInquiries: Array.isArray(parsed.businessInquiries)
+        ? parsed.businessInquiries
+        : defaults.businessInquiries,
       checklist: {
         ...defaults.checklist,
         ...(parsed.checklist || {}),
@@ -250,6 +277,23 @@ function AppContent() {
   // Memory-only authenticated server session (never persisted in localStorage)
   const [authToken, setAuthToken] = useState<string | null>(null);
   const [sessionUser, setSessionUser] = useState<AuthSessionUser | null>(null);
+  const [serverUsers, setServerUsers] = useState<RegisteredAccount[]>([]);
+
+  // Offline Sync Outbox state
+  const isOnline = useOnlineStatus();
+  const [offlineQueue, setOfflineQueue] = useState<OfflineSyncQueueItem[]>(() =>
+    loadOfflineQueueFromStorage(typeof window !== 'undefined' ? window.localStorage : null)
+  );
+  const [isSyncing, setIsSyncing] = useState(false);
+  const [lastSyncError, setLastSyncError] = useState<string | null>(null);
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    try {
+      return window.localStorage.getItem(OFFLINE_LAST_SYNC_STORAGE_KEY);
+    } catch {
+      return null;
+    }
+  });
 
   // Firebase Auth state
   const [authReady, setAuthReady] = useState(false);
@@ -267,12 +311,20 @@ function AppContent() {
   // Persist operational catalog & records (zero credentials, session tokens, or account PII stored)
   useEffect(() => {
     try {
-      const { registeredAccounts: _omittedPii, ...safePersist } = state;
+      const { registeredAccounts: _omittedPii, businessInquiries: _omittedBiz, ...safePersist } = state;
       localStorage.setItem(STORAGE_KEY, JSON.stringify(safePersist));
     } catch {
       // Ignore storage quota errors
     }
   }, [state]);
+
+  // Persist Offline Outbox Queue to localStorage
+  useEffect(() => {
+    saveOfflineQueueToStorage(
+      typeof window !== 'undefined' ? window.localStorage : null,
+      offlineQueue
+    );
+  }, [offlineQueue]);
 
   // Subscribe to Firebase Auth & bootstrap profile/admin status
   useEffect(() => {
@@ -434,6 +486,243 @@ function AppContent() {
   const currentUserName = sessionUser?.displayName || firebaseUser?.displayName || 'Guest Visitor';
   const currentUserEmail = sessionUser?.email || firebaseUser?.email || '';
 
+  const queueOfflineChange = (
+    item: Omit<OfflineSyncQueueItem, 'id' | 'createdAt' | 'attempts'>
+  ) => {
+    setOfflineQueue((prev) => enqueueOfflineAction(prev, item));
+  };
+
+  // Fetch public active advertiser slots (or all slots for Developer zsarfreelance@gmail.com)
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      try {
+        const headers: Record<string, string> = {};
+        if (authToken) headers.Authorization = `Bearer ${authToken}`;
+        const res = await fetch('/api/ads', { headers });
+        if (res.ok && active) {
+          const data = await res.json();
+          if (Array.isArray(data?.ads)) {
+            setState((prev) => {
+              const serverById = new Map((data.ads as AdvertiserAd[]).map((a) => [a.id, a]));
+              const localOnly = prev.ads.filter((a) => !serverById.has(a.id));
+              return { ...prev, ads: [...(data.ads as AdvertiserAd[]), ...localOnly] };
+            });
+          }
+        }
+      } catch {
+        // Offline or unreachable server keeps cached ads
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [authToken]);
+
+  // Fetch Admin governance records (All Users + Business Inquiries) strictly when Admin approved
+  useEffect(() => {
+    if (!isAuthenticated || !isAdminApproved || !authToken) {
+      setServerUsers([]);
+      return;
+    }
+    let active = true;
+    (async () => {
+      try {
+        const [usersRes, bizRes] = await Promise.all([
+          fetch('/api/admin/users', { headers: { Authorization: `Bearer ${authToken}` } }),
+          fetch('/api/business/inquiries', { headers: { Authorization: `Bearer ${authToken}` } }),
+        ]);
+        if (usersRes.ok && active) {
+          const uData = await usersRes.json();
+          if (Array.isArray(uData?.users)) {
+            const mapped: RegisteredAccount[] = uData.users.map((u: AuthSessionUser & { verificationStatus?: string; accountStatus?: string; createdAt?: string }) => ({
+              id: u.uid,
+              authUid: u.uid,
+              displayName: u.displayName,
+              email: u.email,
+              phone: u.phone || '',
+              role: u.role === 'owner' ? 'owner' : u.role === 'admin' ? 'admin' : 'tenant',
+              isNRI: Boolean(u.isNRI),
+              country: u.country || 'India',
+              city: u.city || 'Mumbai',
+              kycRef: u.kycRef || 'KYC-PENDING',
+              occupancyOrOwnershipProfile:
+                u.role === 'admin'
+                  ? u.adminSubRole || 'Admin Staff'
+                  : u.role === 'owner'
+                  ? 'Direct Owner'
+                  : 'Direct Tenant / PG',
+              verificationStatus:
+                u.verificationStatus === 'verified'
+                  ? 'verified'
+                  : u.verificationStatus === 'unverified'
+                  ? 'unverified'
+                  : 'pending',
+              accountStatus: u.accountStatus === 'suspended' ? 'suspended' : 'active',
+              antiBrokerAccepted: true,
+              disclaimerAccepted: true,
+              termsPrivacyRetentionAccepted: true,
+              createdAt: u.createdAt || new Date().toISOString(),
+            }));
+            setServerUsers(mapped);
+          }
+        }
+        if (bizRes.ok && active) {
+          const bData = await bizRes.json();
+          if (Array.isArray(bData?.inquiries)) {
+            setState((prev) => {
+              const serverById = new Map((bData.inquiries as BusinessInquiry[]).map((b) => [b.id, b]));
+              const localOnly = prev.businessInquiries.filter((b) => !serverById.has(b.id));
+              return {
+                ...prev,
+                businessInquiries: [...(bData.inquiries as BusinessInquiry[]), ...localOnly],
+              };
+            });
+          }
+        }
+      } catch {
+        // Offline / fallback keeps in-memory records
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [isAuthenticated, isAdminApproved, authToken]);
+
+  const combinedManagedUsers = useMemo(() => {
+    if (!isAdminApproved) return [];
+    const byEmail = new Map<string, RegisteredAccount>();
+    for (const acc of state.registeredAccounts) {
+      byEmail.set(acc.email.toLowerCase(), acc);
+    }
+    for (const srv of serverUsers) {
+      byEmail.set(srv.email.toLowerCase(), srv);
+    }
+    return Array.from(byEmail.values());
+  }, [isAdminApproved, state.registeredAccounts, serverUsers]);
+
+  const handleTriggerManualSync = async () => {
+    if (!isOnline || isSyncing || offlineQueue.length === 0) return;
+    setIsSyncing(true);
+    const snapshotQueue = [...offlineQueue];
+    const completedIds: string[] = [];
+
+    for (const item of snapshotQueue) {
+      try {
+        if (item.entityKind === 'businessInquiry') {
+          const res = await fetch('/api/business/inquire', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(item.payload),
+          });
+          if (!res.ok) throw new Error('Business inquiry sync failed');
+          if (firebaseUser) {
+            await setDoc(doc(db, 'businessInquiries', item.docId), {
+              ...item.payload,
+              id: item.docId,
+              createdAt: serverTimestamp(),
+            });
+          }
+          completedIds.push(item.id);
+        } else if (item.entityKind === 'adminAction') {
+          const res = await fetch('/api/alerts/dispatch', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(item.payload),
+          });
+          if (!res.ok) throw new Error('Alert sync failed');
+          completedIds.push(item.id);
+        } else if (item.entityKind === 'adConfig') {
+          if (authToken && isDeveloperEmail(currentUserEmail, BOOTSTRAP_ADMIN_EMAIL)) {
+            if (item.operation === 'create') {
+              await fetch('/api/ads', {
+                method: 'POST',
+                headers: {
+                  'Content-Type': 'application/json',
+                  Authorization: `Bearer ${authToken}`,
+                },
+                body: JSON.stringify({ ...item.payload, id: item.docId }),
+              });
+            } else if (item.operation === 'update') {
+              await fetch(`/api/ads/${encodeURIComponent(item.docId)}`, {
+                method: 'PATCH',
+                headers: {
+                  'Content-Type': 'application/json',
+                  Authorization: `Bearer ${authToken}`,
+                },
+                body: JSON.stringify(item.payload),
+              });
+            } else if (item.operation === 'delete') {
+              await fetch(`/api/ads/${encodeURIComponent(item.docId)}`, {
+                method: 'DELETE',
+                headers: { Authorization: `Bearer ${authToken}` },
+              });
+            }
+          }
+          if (firebaseUser && isFirebaseAdminAllowed) {
+            if (item.operation === 'delete') {
+              await deleteDoc(doc(db, 'ads', item.docId));
+            } else {
+              await setDoc(
+                doc(db, 'ads', item.docId),
+                { ...item.payload, updatedAt: serverTimestamp() },
+                { merge: true }
+              );
+            }
+          }
+          completedIds.push(item.id);
+        } else {
+          if (firebaseUser) {
+            const segments = item.collectionPath.split('/').filter(Boolean);
+            const targetRef = doc(db, segments[0], ...segments.slice(1), item.docId);
+            if (item.operation === 'delete') {
+              await deleteDoc(targetRef);
+            } else if (item.operation === 'update') {
+              await updateDoc(targetRef, { ...item.payload, updatedAt: serverTimestamp() });
+            } else {
+              await setDoc(targetRef, { ...item.payload, updatedAt: serverTimestamp() });
+            }
+          }
+          completedIds.push(item.id);
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Sync retry scheduled';
+        setLastSyncError(msg);
+        setOfflineQueue((prev) => markSyncFailed(prev, item.id, msg));
+      }
+    }
+
+    if (completedIds.length > 0) {
+      const nowIso = new Date().toISOString();
+      setOfflineQueue((prev) => markSyncComplete(prev, completedIds));
+      setLastSyncedAt(nowIso);
+      setLastSyncError(null);
+      try {
+        window.localStorage.setItem(OFFLINE_LAST_SYNC_STORAGE_KEY, nowIso);
+      } catch {
+        // Ignore storage errors
+      }
+      showNotificationToast(
+        `Synced ${completedIds.length} offline workspace change${completedIds.length === 1 ? '' : 's'}.`
+      );
+    }
+    setIsSyncing(false);
+  };
+
+  useEffect(() => {
+    if (isOnline && offlineQueue.length > 0 && !isSyncing) {
+      void handleTriggerManualSync();
+    }
+  }, [isOnline, offlineQueue.length, isSyncing]);
+
+  const syncStatus: OfflineSyncStatus = {
+    isOnline,
+    isSyncing,
+    pendingCount: offlineQueue.length,
+    lastSyncedAt,
+    lastError: lastSyncError,
+  };
+
   // Strictly scope Workspace records based on authentication, verified role & unique UID
   const scopedDeals = useMemo(() => {
     if (!isAuthenticated || !currentUserId) return [];
@@ -553,6 +842,9 @@ function AppContent() {
       }
     }
     await signOutUser();
+    clearOfflineSyncStorage(typeof window !== 'undefined' ? window.localStorage : null);
+    setOfflineQueue([]);
+    setServerUsers([]);
     setAuthToken(null);
     setSessionUser(null);
     setShowPostModal(false);
@@ -771,7 +1063,16 @@ function AppContent() {
     setShowPostModal(false);
     showNotificationToast('Direct property & formal schedule published to Browse.');
 
-    if (firebaseUser) {
+    if (!isOnline) {
+      queueOfflineChange({
+        entityKind: 'listing',
+        operation: 'create',
+        collectionPath: 'listings',
+        docId: newId,
+        payload: newListing as unknown as Record<string, unknown>,
+        label: `Publish ${newListing.title}`,
+      });
+    } else if (firebaseUser) {
       try {
         await setDoc(doc(db, 'listings', newId), {
           ...newListing,
@@ -780,6 +1081,14 @@ function AppContent() {
           updatedAt: serverTimestamp(),
         });
       } catch (err) {
+        queueOfflineChange({
+          entityKind: 'listing',
+          operation: 'create',
+          collectionPath: 'listings',
+          docId: newId,
+          payload: newListing as unknown as Record<string, unknown>,
+          label: `Publish ${newListing.title}`,
+        });
         handleFirestoreError(err, OperationType.CREATE, `listings/${newId}`);
       }
     }
@@ -791,11 +1100,19 @@ function AppContent() {
     startDate: string;
     delegationType: DelegationType;
     checklist: AcceptanceChecklistState;
-  }) => {
+  }): Promise<string | undefined> => {
     if (!isAuthenticated) {
       setRegisterModalMode('register');
-      return;
+      return undefined;
     }
+    const check = validateAcceptanceChecklist(payload.checklist);
+    if (!check.acceptedAll) {
+      showNotificationToast(
+        `Read and check all ${check.missingCount} remaining mandatory compliance items before proceeding.`
+      );
+      return undefined;
+    }
+
     const dealId = `deal-${Date.now().toString(36)}`;
     const nowIso = new Date().toISOString();
     const startObj = new Date(payload.startDate);
@@ -893,7 +1210,16 @@ function AppContent() {
     setActiveSection('workspace');
     showNotificationToast('Property delegated to Admin Desk. Track schedule & deposits in Workspace.');
 
-    if (firebaseUser) {
+    if (!isOnline) {
+      queueOfflineChange({
+        entityKind: 'deal',
+        operation: 'create',
+        collectionPath: 'deals',
+        docId: dealId,
+        payload: newDeal as unknown as Record<string, unknown>,
+        label: `Delegate ${payload.listing.propertyCode}`,
+      });
+    } else if (firebaseUser) {
       try {
         await setDoc(doc(db, 'deals', dealId), {
           ...newDeal,
@@ -901,19 +1227,42 @@ function AppContent() {
           updatedAt: serverTimestamp(),
         });
       } catch (err) {
+        queueOfflineChange({
+          entityKind: 'deal',
+          operation: 'create',
+          collectionPath: 'deals',
+          docId: dealId,
+          payload: newDeal as unknown as Record<string, unknown>,
+          label: `Delegate ${payload.listing.propertyCode}`,
+        });
         handleFirestoreError(err, OperationType.CREATE, `deals/${dealId}`);
       }
     }
+
+    return dealId;
   };
 
-  const handleSendInquiryMessage = (listing: Listing, body: string) => {
+  const handleSendInquiryMessage = async (
+    listing: Listing,
+    body: string,
+    checklist: AcceptanceChecklistState
+  ) => {
     if (!isAuthenticated) {
       setRegisterModalMode('register');
       return;
     }
+    const check = validateAcceptanceChecklist(checklist);
+    if (!check.acceptedAll) {
+      showNotificationToast(
+        'Please read and check every mandatory compliance declaration before messaging the owner.'
+      );
+      return;
+    }
+
     const existingDeal = scopedDeals.find((d) => d.listingId === listing.id);
-    if (!existingDeal) {
-      handleCreateDealDelegation({
+    let targetDealId = existingDeal?.id;
+    if (!targetDealId) {
+      targetDealId = await handleCreateDealDelegation({
         listing,
         tenureMonths: 11,
         startDate: '2027-01-01',
@@ -921,18 +1270,14 @@ function AppContent() {
           listing.premisesType === 'Paying Guest (PG)'
             ? 'PG License & Verification'
             : 'Leave & License Registration',
-        checklist: {
-          noBrokerConfirmation: true,
-          noEscrowAcknowledgement: true,
-          adminDelegationScope: true,
-          indianLawCompliance: true,
-          termsPrivacyRetentionAccepted: true,
-        },
+        checklist,
       });
     }
-    const dealId = existingDeal ? existingDeal.id : scopedDeals[0]?.id || `deal-${listing.id}`;
+
+    const dealId = targetDealId || `deal-${listing.id}`;
+    const msgId = `msg-${Date.now().toString(36)}`;
     const newMsg: DealMessage = {
-      id: `msg-${Date.now().toString(36)}`,
+      id: msgId,
       dealId,
       senderId: currentUserId,
       senderName: currentUserName,
@@ -944,8 +1289,20 @@ function AppContent() {
     setState((prev) => ({
       ...prev,
       messages: [...prev.messages, newMsg],
+      checklist,
     }));
     showNotificationToast(`Direct message sent to ${listing.ownerName}.`);
+
+    if (!isOnline) {
+      queueOfflineChange({
+        entityKind: 'message',
+        operation: 'create',
+        collectionPath: `deals/${dealId}/messages`,
+        docId: msgId,
+        payload: newMsg as unknown as Record<string, unknown>,
+        label: `Inquiry ${listing.propertyCode}`,
+      });
+    }
   };
 
   const handleReportListing = async (listing: Listing, reason: ReportReason, notes: string) => {
@@ -974,7 +1331,23 @@ function AppContent() {
     setSelectedListing(null);
     showNotificationToast('Property flagged for Admin Desk audit and broker review.');
 
-    if (firebaseUser) {
+    if (!isOnline) {
+      queueOfflineChange({
+        entityKind: 'report',
+        operation: 'create',
+        collectionPath: 'listingReports',
+        docId: reportId,
+        payload: {
+          id: reportId,
+          listingId: listing.id,
+          reporterId: currentUserId || 'anonymous-visitor',
+          reason,
+          notes,
+          status: 'open',
+        },
+        label: `Flag ${listing.propertyCode}`,
+      });
+    } else if (firebaseUser) {
       try {
         await setDoc(doc(db, 'listingReports', reportId), {
           id: reportId,
@@ -1007,7 +1380,16 @@ function AppContent() {
       messages: [...prev.messages, newMsg],
     }));
 
-    if (firebaseUser) {
+    if (!isOnline) {
+      queueOfflineChange({
+        entityKind: 'message',
+        operation: 'create',
+        collectionPath: `deals/${dealId}/messages`,
+        docId: msgId,
+        payload: newMsg as unknown as Record<string, unknown>,
+        label: `Message on ${dealId}`,
+      });
+    } else if (firebaseUser) {
       try {
         await setDoc(doc(db, 'deals', dealId, 'messages', msgId), {
           id: msgId,
@@ -1018,6 +1400,14 @@ function AppContent() {
           createdAt: serverTimestamp(),
         });
       } catch (err) {
+        queueOfflineChange({
+          entityKind: 'message',
+          operation: 'create',
+          collectionPath: `deals/${dealId}/messages`,
+          docId: msgId,
+          payload: newMsg as unknown as Record<string, unknown>,
+          label: `Message on ${dealId}`,
+        });
         handleFirestoreError(err, OperationType.CREATE, `deals/${dealId}/messages/${msgId}`);
       }
     }
@@ -1124,7 +1514,16 @@ function AppContent() {
     }));
     showNotificationToast('Deposit operation logged in property ledger.');
 
-    if (firebaseUser) {
+    if (!isOnline) {
+      queueOfflineChange({
+        entityKind: 'depositOp',
+        operation: 'create',
+        collectionPath: `deals/${opInput.dealId}/depositOps`,
+        docId: opId,
+        payload: newOp as unknown as Record<string, unknown>,
+        label: `Deposit Op ${opInput.propertyTitle}`,
+      });
+    } else if (firebaseUser) {
       try {
         await setDoc(doc(db, 'deals', opInput.dealId, 'depositOps', opId), {
           ...newOp,
@@ -1185,7 +1584,16 @@ function AppContent() {
     }));
     showNotificationToast('Property statutory form filed.');
 
-    if (firebaseUser) {
+    if (!isOnline) {
+      queueOfflineChange({
+        entityKind: 'form',
+        operation: 'create',
+        collectionPath: `deals/${formInput.dealId}/forms`,
+        docId: formId,
+        payload: newForm as unknown as Record<string, unknown>,
+        label: formInput.formKind,
+      });
+    } else if (firebaseUser) {
       try {
         await setDoc(doc(db, 'deals', formInput.dealId, 'forms', formId), {
           ...newForm,
@@ -1226,7 +1634,16 @@ function AppContent() {
     }));
     showNotificationToast('Review published & confirmation dispatched to zsarfreelance@gmail.com.');
 
-    if (firebaseUser) {
+    if (!isOnline) {
+      queueOfflineChange({
+        entityKind: 'review',
+        operation: 'create',
+        collectionPath: 'reviews',
+        docId: revId,
+        payload: newRev as unknown as Record<string, unknown>,
+        label: `Review: ${newRev.headline}`,
+      });
+    } else if (firebaseUser) {
       try {
         await setDoc(doc(db, 'reviews', revId), {
           ...newRev,
@@ -1430,6 +1847,389 @@ function AppContent() {
     showNotificationToast('Delegation ticket routed to Sarfaraz Qureshi Admin Desk.');
   };
 
+  // --- Contact for Business & Developer-Only Advertiser Monetization + Admin User Management ---
+  const handleOpenBusinessContact = () => {
+    setActiveSection('delegation');
+    setTimeout(() => {
+      document.getElementById('contact-for-business')?.scrollIntoView({ behavior: 'smooth' });
+    }, 120);
+  };
+
+  const handleSubmitBusinessInquiry = async (payload: {
+    contactName: string;
+    companyName: string;
+    email: string;
+    phone: string;
+    category: BusinessPartnerCategory;
+    targetSection: string;
+    budgetOrPortfolioNote: string;
+    message: string;
+  }): Promise<{ mailtoHref: string; targetEmail: string; inquiryId: string }> => {
+    const localId = `biz-${Date.now().toString(36)}`;
+    const nowIso = new Date().toISOString();
+    const subject = encodeURIComponent(
+      `[NivasDirect Business · ${payload.category}] ${payload.companyName} (${payload.contactName})`
+    );
+    const mailBody = encodeURIComponent(
+      `Inquiry ID: ${localId}\nContact: ${payload.contactName}\nFirm / Agency: ${payload.companyName}\nEmail: ${payload.email}\nPhone: ${payload.phone}\nCategory: ${payload.category}\nTarget Placement: ${payload.targetSection}\nBudget / Portfolio: ${payload.budgetOrPortfolioNote || 'Not specified'}\n\nMessage:\n${payload.message}`
+    );
+    let finalInquiry: BusinessInquiry = {
+      id: localId,
+      ...payload,
+      status: 'new',
+      createdAt: nowIso,
+    };
+    let mailtoHref = `mailto:${BOOTSTRAP_ADMIN_EMAIL}?subject=${subject}&body=${mailBody}`;
+
+    if (isOnline) {
+      try {
+        const res = await fetch('/api/business/inquire', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        if (res.ok) {
+          const data = await res.json();
+          if (data?.inquiry) finalInquiry = data.inquiry;
+          if (data?.mailtoHref) mailtoHref = data.mailtoHref;
+        } else {
+          queueOfflineChange({
+            entityKind: 'businessInquiry',
+            operation: 'create',
+            collectionPath: 'businessInquiries',
+            docId: localId,
+            payload: payload as unknown as Record<string, unknown>,
+            label: `Business Inquiry (${payload.companyName})`,
+          });
+        }
+      } catch {
+        queueOfflineChange({
+          entityKind: 'businessInquiry',
+          operation: 'create',
+          collectionPath: 'businessInquiries',
+          docId: localId,
+          payload: payload as unknown as Record<string, unknown>,
+          label: `Business Inquiry (${payload.companyName})`,
+        });
+      }
+    } else {
+      queueOfflineChange({
+        entityKind: 'businessInquiry',
+        operation: 'create',
+        collectionPath: 'businessInquiries',
+        docId: localId,
+        payload: payload as unknown as Record<string, unknown>,
+        label: `Business Inquiry (${payload.companyName})`,
+      });
+    }
+
+    setState((prev) => ({
+      ...prev,
+      businessInquiries: [finalInquiry, ...prev.businessInquiries],
+    }));
+
+    if (isOnline && firebaseUser) {
+      try {
+        await setDoc(doc(db, 'businessInquiries', finalInquiry.id), {
+          ...finalInquiry,
+          createdAt: serverTimestamp(),
+        });
+      } catch {
+        // Admin reads from server or local workspace safely
+      }
+    }
+
+    showNotificationToast(
+      `Business inquiry logged for ${BOOTSTRAP_ADMIN_EMAIL}. Saved offline/online cleanly.`
+    );
+    return {
+      inquiryId: finalInquiry.id,
+      mailtoHref,
+      targetEmail: BOOTSTRAP_ADMIN_EMAIL,
+    };
+  };
+
+  const handleUpdateBusinessInquiryStatus = async (
+    inquiryId: string,
+    status: BusinessInquiry['status']
+  ) => {
+    if (!isAdminApproved) return;
+    setState((prev) => ({
+      ...prev,
+      businessInquiries: prev.businessInquiries.map((inq) =>
+        inq.id === inquiryId ? { ...inq, status } : inq
+      ),
+    }));
+    if (isOnline && authToken) {
+      try {
+        await fetch(`/api/business/inquiries/${encodeURIComponent(inquiryId)}`, {
+          method: 'PATCH',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${authToken}`,
+          },
+          body: JSON.stringify({ status }),
+        });
+      } catch {
+        // Local status updated
+      }
+    }
+    showNotificationToast(`Business inquiry marked as ${status}.`);
+  };
+
+  const handleCreateAd = async (
+    payload: Omit<AdvertiserAd, 'id' | 'createdByEmail' | 'createdAt' | 'updatedAt'>
+  ): Promise<{ ok: boolean; error?: string }> => {
+    if (!isDeveloperEmail(currentUserEmail, BOOTSTRAP_ADMIN_EMAIL)) {
+      return {
+        ok: false,
+        error: `Strictly restricted to Developer (${BOOTSTRAP_ADMIN_EMAIL}).`,
+      };
+    }
+    const validation = validateAdvertiserAdInput(payload);
+    if (!validation.valid) {
+      return { ok: false, error: validation.error };
+    }
+
+    const nowIso = new Date().toISOString();
+    let ad: AdvertiserAd = {
+      ...payload,
+      id: `ad-${Date.now().toString(36)}`,
+      createdByEmail: BOOTSTRAP_ADMIN_EMAIL,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+
+    if (isOnline && authToken) {
+      try {
+        const res = await fetch('/api/ads', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${authToken}`,
+          },
+          body: JSON.stringify(ad),
+        });
+        if (res.ok) {
+          const data = await res.json();
+          if (data?.ad) ad = data.ad;
+        }
+      } catch {
+        queueOfflineChange({
+          entityKind: 'adConfig',
+          operation: 'create',
+          collectionPath: 'ads',
+          docId: ad.id,
+          payload: ad as unknown as Record<string, unknown>,
+          label: `Sponsor Ad (${ad.advertiserName})`,
+        });
+      }
+    } else if (!isOnline) {
+      queueOfflineChange({
+        entityKind: 'adConfig',
+        operation: 'create',
+        collectionPath: 'ads',
+        docId: ad.id,
+        payload: ad as unknown as Record<string, unknown>,
+        label: `Sponsor Ad (${ad.advertiserName})`,
+      });
+    }
+
+    setState((prev) => ({
+      ...prev,
+      ads: [ad, ...prev.ads],
+    }));
+
+    if (isOnline && firebaseUser && isFirebaseAdminAllowed) {
+      try {
+        await setDoc(doc(db, 'ads', ad.id), {
+          ...ad,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      } catch {
+        // Server or local store active
+      }
+    }
+
+    showNotificationToast(`Sponsored ad published in ${ad.placement.replace(/_/g, ' ')}.`);
+    return { ok: true };
+  };
+
+  const handleToggleAd = async (adId: string, active: boolean) => {
+    if (!isDeveloperEmail(currentUserEmail, BOOTSTRAP_ADMIN_EMAIL)) return;
+    setState((prev) => ({
+      ...prev,
+      ads: prev.ads.map((ad) =>
+        ad.id === adId ? { ...ad, active, updatedAt: new Date().toISOString() } : ad
+      ),
+    }));
+    if (isOnline && authToken) {
+      try {
+        await fetch(`/api/ads/${encodeURIComponent(adId)}`, {
+          method: 'PATCH',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${authToken}`,
+          },
+          body: JSON.stringify({ active }),
+        });
+      } catch {
+        queueOfflineChange({
+          entityKind: 'adConfig',
+          operation: 'update',
+          collectionPath: 'ads',
+          docId: adId,
+          payload: { active },
+          label: `Toggle Ad ${adId}`,
+        });
+      }
+    }
+    showNotificationToast(active ? 'Sponsored ad activated.' : 'Sponsored ad paused.');
+  };
+
+  const handleDeleteAd = async (adId: string) => {
+    if (!isDeveloperEmail(currentUserEmail, BOOTSTRAP_ADMIN_EMAIL)) return;
+    setState((prev) => ({
+      ...prev,
+      ads: prev.ads.filter((ad) => ad.id !== adId),
+    }));
+    if (isOnline && authToken) {
+      try {
+        await fetch(`/api/ads/${encodeURIComponent(adId)}`, {
+          method: 'DELETE',
+          headers: { Authorization: `Bearer ${authToken}` },
+        });
+      } catch {
+        // Ignore network errors
+      }
+    }
+    if (isOnline && firebaseUser && isFirebaseAdminAllowed) {
+      try {
+        await deleteDoc(doc(db, 'ads', adId));
+      } catch {
+        // Ignore if not stored in Firestore
+      }
+    }
+    showNotificationToast('Advertiser slot deleted.');
+  };
+
+  const handleManageUser = async (
+    userKey: string,
+    patch: {
+      verificationStatus?: 'verified' | 'pending' | 'unverified';
+      accountStatus?: 'active' | 'suspended';
+      role?: 'owner' | 'tenant';
+      isNRI?: boolean;
+    }
+  ) => {
+    if (!isAdminApproved) return;
+    const matchesUser = (u: RegisteredAccount) =>
+      u.authUid === userKey || u.id === userKey || u.email.toLowerCase() === userKey.toLowerCase();
+
+    setState((prev) => ({
+      ...prev,
+      registeredAccounts: prev.registeredAccounts.map((u) =>
+        matchesUser(u) ? { ...u, ...patch } : u
+      ),
+    }));
+    setServerUsers((prev) => prev.map((u) => (matchesUser(u) ? { ...u, ...patch } : u)));
+
+    if (isOnline && authToken) {
+      try {
+        const res = await fetch(`/api/admin/users/${encodeURIComponent(userKey)}`, {
+          method: 'PATCH',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${authToken}`,
+          },
+          body: JSON.stringify(patch),
+        });
+        if (!res.ok) {
+          const data = await res.json().catch(() => null);
+          if (data?.error) showNotificationToast(data.error);
+          return;
+        }
+      } catch {
+        // Local directory state updated
+      }
+    }
+
+    showNotificationToast('User account governance updated.');
+  };
+
+  const handleDeleteUser = async (userKey: string) => {
+    if (!isAdminApproved) return;
+    const matchesUser = (u: RegisteredAccount) =>
+      u.authUid === userKey || u.id === userKey || u.email.toLowerCase() === userKey.toLowerCase();
+
+    if (isOnline && authToken) {
+      try {
+        const res = await fetch(`/api/admin/users/${encodeURIComponent(userKey)}`, {
+          method: 'DELETE',
+          headers: { Authorization: `Bearer ${authToken}` },
+        });
+        if (!res.ok) {
+          const data = await res.json().catch(() => null);
+          if (data?.error) {
+            showNotificationToast(data.error);
+            return;
+          }
+        }
+      } catch {
+        // Continue local removal if offline
+      }
+    }
+
+    setState((prev) => ({
+      ...prev,
+      registeredAccounts: prev.registeredAccounts.filter((u) => !matchesUser(u)),
+    }));
+    setServerUsers((prev) => prev.filter((u) => !matchesUser(u)));
+    showNotificationToast('User account removed from platform directory.');
+  };
+
+  const handleAdminSetListingStatus = (listingId: string, status: Listing['status']) => {
+    if (!isAdminApproved) return;
+    setState((prev) => ({
+      ...prev,
+      listings: prev.listings.map((l) => (l.id === listingId ? { ...l, status } : l)),
+    }));
+    showNotificationToast(`Listing status updated to ${status.replace(/_/g, ' ')}.`);
+  };
+
+  const handleAdminDeleteListing = async (listingId: string) => {
+    if (!isAdminApproved) return;
+    setState((prev) => ({
+      ...prev,
+      listings: prev.listings.filter((l) => l.id !== listingId),
+    }));
+    if (isOnline && firebaseUser && isFirebaseAdminAllowed) {
+      try {
+        await deleteDoc(doc(db, 'listings', listingId));
+      } catch {
+        // Ignore if seed listing
+      }
+    }
+    showNotificationToast('Listing permanently removed from catalog.');
+  };
+
+  const handleAdminDeleteReview = async (reviewId: string) => {
+    if (!isAdminApproved) return;
+    setState((prev) => ({
+      ...prev,
+      reviews: prev.reviews.filter((r) => r.id !== reviewId),
+    }));
+    if (isOnline && firebaseUser && isFirebaseAdminAllowed) {
+      try {
+        await deleteDoc(doc(db, 'reviews', reviewId));
+      } catch {
+        // Ignore if seed review
+      }
+    }
+    showNotificationToast('Review removed from public FAQ & Reviews.');
+  };
+
   // --- DPDP Section 11 Export Data ---
   const handleExportData = (format: 'json' | 'csv') => {
     if (!isAuthenticated) {
@@ -1561,7 +2361,7 @@ function AppContent() {
         <div
           role="status"
           aria-live="polite"
-          className="fixed bottom-4 right-4 z-50 flex max-w-sm items-center gap-2.5 rounded-xl border border-slate-200 bg-slate-900 px-4 py-3 text-xs font-medium text-white shadow-lg"
+          className="fixed top-20 right-4 z-50 flex max-w-sm items-center gap-2.5 rounded-xl border border-slate-200 bg-slate-900 px-4 py-3 text-xs font-medium text-white shadow-lg"
         >
           <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" aria-hidden="true" />
           <span className="flex-1">{toast}</span>
@@ -1582,6 +2382,7 @@ function AppContent() {
             language={state.language}
             listings={state.listings}
             isAuthenticated={isAuthenticated}
+            ads={state.ads}
             externalFilters={suggestedBrowseFilters}
             onSelectListing={(listing, tab = 'delegate') =>
               setSelectedListing({ listing, tab })
@@ -1596,6 +2397,7 @@ function AppContent() {
               setActiveSection('legal');
             }}
             onOpenSupport={() => setActiveSection('support')}
+            onOpenBusinessContact={handleOpenBusinessContact}
             onOpenRegister={(mode = 'register') => setRegisterModalMode(mode)}
           />
         )}
@@ -1605,10 +2407,13 @@ function AppContent() {
             language={state.language}
             initialTab={legalInitialTab}
             checklist={state.checklist}
+            ads={state.ads}
             onUpdateChecklist={(next) =>
               setState((prev) => ({ ...prev, checklist: next }))
             }
             onNavigateToDelegation={() => setActiveSection('delegation')}
+            onOpenTeamDesk={() => setActiveSection('delegation')}
+            onOpenBusinessContact={handleOpenBusinessContact}
           />
         )}
 
@@ -1621,6 +2426,7 @@ function AppContent() {
               setState((prev) => ({ ...prev, checklist: next }))
             }
             onSubmitAdminDelegationTicket={handleSubmitAdminDelegationTicket}
+            onSubmitBusinessInquiry={handleSubmitBusinessInquiry}
           />
         )}
 
@@ -1631,6 +2437,8 @@ function AppContent() {
             reviews={state.reviews}
             defaultAuthorName={isAuthenticated ? currentUserName : ''}
             defaultAuthorEmail={isAuthenticated ? currentUserEmail : ''}
+            ads={state.ads}
+            onOpenBusinessContact={handleOpenBusinessContact}
             onAddReview={handleAddReview}
           />
         )}
@@ -1638,8 +2446,10 @@ function AppContent() {
         {activeSection === 'support' && (
           <SupportDeveloperView
             language={state.language}
+            ads={state.ads}
             onNavigateToDelegation={() => setActiveSection('delegation')}
             onNavigateToBrowse={() => setActiveSection('browse')}
+            onOpenBusinessContact={handleOpenBusinessContact}
           />
         )}
 
@@ -1664,7 +2474,10 @@ function AppContent() {
             onOpenRegister={(mode = 'register') => setRegisterModalMode(mode)}
             onOpenTeamDesk={() => setActiveSection('delegation')}
             onOpenBrowse={() => setActiveSection('browse')}
+            onOpenBusinessContact={handleOpenBusinessContact}
             onExportData={handleExportData}
+            syncStatus={syncStatus}
+            onTriggerManualSync={handleTriggerManualSync}
             listings={state.listings}
             deals={scopedDeals}
             messages={scopedMessages}
@@ -1674,6 +2487,10 @@ function AppContent() {
             depositOps={scopedDepositOps}
             formSubmissions={scopedForms}
             adminRequests={scopedAdminRequests}
+            managedUsers={combinedManagedUsers}
+            businessInquiries={isAdminApproved ? state.businessInquiries : []}
+            reviews={state.reviews}
+            ads={state.ads}
             reports={scopedReports}
             reminders={scopedReminders}
             historyRecords={scopedHistory}
@@ -1689,6 +2506,15 @@ function AppContent() {
             onSubmitPropertyForm={handleSubmitPropertyForm}
             onUpdateFormStatus={handleUpdateFormStatus}
             onReviewAdminRequest={handleReviewAdminRequest}
+            onManageUser={handleManageUser}
+            onDeleteUser={handleDeleteUser}
+            onAdminSetListingStatus={handleAdminSetListingStatus}
+            onAdminDeleteListing={handleAdminDeleteListing}
+            onAdminDeleteReview={handleAdminDeleteReview}
+            onUpdateBusinessInquiryStatus={handleUpdateBusinessInquiryStatus}
+            onCreateAd={handleCreateAd}
+            onToggleAd={handleToggleAd}
+            onDeleteAd={handleDeleteAd}
             onCreateRequest={handleCreateRequest}
             onUpdateRequestStatus={handleUpdateRequestStatus}
             onAdvanceDealStatus={handleAdvanceDealStatus}
@@ -1699,7 +2525,7 @@ function AppContent() {
         )}
       </main>
 
-      {/* Footer with Support Link, Policies, Stamp Duty & Team Contact */}
+      {/* Footer with Support Link, Policies, Stamp Duty, Business Contact & Team Contact */}
       <footer className="border-t border-slate-200 bg-white">
         <div className="mx-auto flex max-w-7xl flex-col justify-between gap-4 px-4 py-8 text-xs text-slate-600 lg:flex-row lg:items-center sm:px-6 lg:px-8">
           <div className="flex items-center gap-3">
@@ -1763,6 +2589,13 @@ function AppContent() {
               className="hover:text-slate-900 underline-offset-4 hover:underline cursor-pointer"
             >
               Team &amp; Desk
+            </button>
+            <button
+              type="button"
+              onClick={handleOpenBusinessContact}
+              className="font-semibold text-blue-900 hover:text-blue-700 underline-offset-4 hover:underline cursor-pointer"
+            >
+              Contact for Business
             </button>
           </div>
         </div>
@@ -1830,7 +2663,7 @@ function AppContent() {
         }}
       />
 
-      <OfflineIndicator />
+      <OfflineIndicator syncStatus={syncStatus} onManualSync={handleTriggerManualSync} />
     </div>
   );
 }

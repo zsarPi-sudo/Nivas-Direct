@@ -6,7 +6,11 @@ import type {
   AuthSessionUser,
   RegisteredAccount,
 } from '../types/domain';
-import { validateAdminRegistration, validateUniqueRegistration } from '../utils/platformLogic';
+import {
+  canProceedWithChecklist,
+  validateAdminRegistration,
+  validateUniqueRegistration,
+} from '../utils/platformLogic';
 
 export type AuthModalTab = 'signin' | 'tenant' | 'owner' | 'admin';
 
@@ -92,7 +96,9 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
   const [tenantProfile, setTenantProfile] = useState('Working Professional / Solo Licensee');
   const [tenantPassword, setTenantPassword] = useState('');
   const [tenantAntiBroker, setTenantAntiBroker] = useState(false);
+  const [tenantNonEscrow, setTenantNonEscrow] = useState(false);
   const [tenantTermsAccepted, setTenantTermsAccepted] = useState(false);
+  const [tenantReadAll, setTenantReadAll] = useState(false);
 
   // Owner Registration state
   const [ownerName, setOwnerName] = useState('');
@@ -105,7 +111,9 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
   const [ownerProfile, setOwnerProfile] = useState('Registered Freehold Flat Owner');
   const [ownerPassword, setOwnerPassword] = useState('');
   const [ownerAntiBroker, setOwnerAntiBroker] = useState(false);
+  const [ownerNonEscrow, setOwnerNonEscrow] = useState(false);
   const [ownerTermsAccepted, setOwnerTermsAccepted] = useState(false);
+  const [ownerReadAll, setOwnerReadAll] = useState(false);
 
   // Admin-side Staff Registration state
   const [admName, setAdmName] = useState('');
@@ -116,7 +124,22 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
   const [admCity, setAdmCity] = useState('Mumbai');
   const [admNotes, setAdmNotes] = useState('');
   const [admPassword, setAdmPassword] = useState('');
+  const [admGateAck, setAdmGateAck] = useState(false);
   const [admTermsAccepted, setAdmTermsAccepted] = useState(false);
+
+  const tenantGate = canProceedWithChecklist([
+    tenantAntiBroker,
+    tenantNonEscrow,
+    tenantTermsAccepted,
+    tenantReadAll,
+  ]);
+  const ownerGate = canProceedWithChecklist([
+    ownerAntiBroker,
+    ownerNonEscrow,
+    ownerTermsAccepted,
+    ownerReadAll,
+  ]);
+  const adminGate = canProceedWithChecklist([admGateAck, admTermsAccepted]);
 
   const handleSignInSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -188,9 +211,9 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
       setError('Create a password of at least 8 characters to secure your Tenant Workspace.');
       return;
     }
-    if (!tenantAntiBroker || !tenantTermsAccepted) {
+    if (!tenantGate.ready) {
       setError(
-        'You must strictly accept the Zero-Broker Declaration, Terms, DPDP Privacy Policy, and Data Retention Policy.'
+        `Read and check all 4 required declarations before registering (${tenantGate.remainingCount} remaining).`
       );
       return;
     }
@@ -253,9 +276,9 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
       setError('Create a password of at least 8 characters to secure your Owner Workspace.');
       return;
     }
-    if (!ownerAntiBroker || !ownerTermsAccepted) {
+    if (!ownerGate.ready) {
       setError(
-        'Direct Owners must accept the Anti-Broker Declaration, Terms, DPDP Privacy Policy, and Data Retention Policy.'
+        `Read and check all 4 Owner compliance declarations before registering (${ownerGate.remainingCount} remaining).`
       );
       return;
     }
@@ -326,8 +349,10 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
       setError('Create an 8+ character password for your Admin application.');
       return;
     }
-    if (!admTermsAccepted) {
-      setError('Accept Terms, Privacy Policy, and Indian Data Retention Policy before submitting.');
+    if (!adminGate.ready) {
+      setError(
+        `Read and check both Admin staff gate and policy retention declarations (${adminGate.remainingCount} remaining).`
+      );
       return;
     }
 
@@ -705,7 +730,16 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
               </div>
             </div>
 
-            <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-3">
+            <div className="space-y-2.5 rounded-lg border border-slate-200 bg-slate-50 p-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs font-bold text-slate-900">
+                  Mandatory Tenant / Guest Compliance List (Read &amp; Check All 4)
+                </p>
+                <span className="font-mono text-[11px] font-semibold text-blue-900">
+                  {4 - tenantGate.remainingCount}/4 checked
+                </span>
+              </div>
+
               <label className="flex items-start gap-2.5 text-xs text-slate-700 cursor-pointer">
                 <input
                   type="checkbox"
@@ -714,8 +748,22 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
                   className="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-900"
                 />
                 <span>
-                  I register solely as a direct prospective Tenant / PG Guest / Commercial Lessee and
-                  NOT as a broker, sub-agent, or duplicate account.
+                  <strong>1. Zero-Broker &amp; Unique Account:</strong> I register solely as a direct
+                  prospective Tenant / PG Guest / Commercial Lessee and NOT as a broker, sub-agent,
+                  or duplicate identity.
+                </span>
+              </label>
+
+              <label className="flex items-start gap-2.5 text-xs text-slate-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={tenantNonEscrow}
+                  onChange={(e) => setTenantNonEscrow(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-900"
+                />
+                <span>
+                  <strong>2. Non-Escrow Direct Payments:</strong> I acknowledge rent and security
+                  deposits are paid directly to the verified owner (zero platform escrow).
                 </span>
               </label>
 
@@ -727,7 +775,7 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
                   className="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-900"
                 />
                 <span>
-                  I strictly accept the{' '}
+                  <strong>3. Legal Policies:</strong> I strictly accept the{' '}
                   <button
                     type="button"
                     onClick={() => {
@@ -763,14 +811,31 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
                   .
                 </span>
               </label>
+
+              <label className="flex items-start gap-2.5 text-xs font-medium text-blue-950 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={tenantReadAll}
+                  onChange={(e) => setTenantReadAll(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 rounded border-blue-400 text-blue-900"
+                />
+                <span>
+                  <strong>4. Read Confirmation:</strong> I have read and confirmed all 3 disclosures
+                  above.
+                </span>
+              </label>
             </div>
 
             <button
               type="submit"
-              disabled={submitting}
-              className="w-full rounded-lg bg-blue-900 px-5 py-2.5 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-60 cursor-pointer"
+              disabled={submitting || !tenantGate.ready}
+              className="w-full rounded-lg bg-blue-900 px-5 py-2.5 text-xs font-semibold text-white hover:bg-blue-800 disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-600 cursor-pointer"
             >
-              {submitting ? 'Creating Account...' : 'Complete Tenant / Guest Registration'}
+              {submitting
+                ? 'Creating Account...'
+                : tenantGate.ready
+                ? 'Complete Tenant / Guest Registration'
+                : `Read & Check All 4 List Items First (${tenantGate.remainingCount} left)`}
             </button>
           </form>
         )}
@@ -879,7 +944,16 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
               </div>
             </div>
 
-            <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-3">
+            <div className="space-y-2.5 rounded-lg border border-slate-200 bg-slate-50 p-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs font-bold text-slate-900">
+                  Mandatory Owner / NRI Compliance List (Read &amp; Check All 4)
+                </p>
+                <span className="font-mono text-[11px] font-semibold text-blue-900">
+                  {4 - ownerGate.remainingCount}/4 checked
+                </span>
+              </div>
+
               <label className="flex items-start gap-2.5 text-xs text-slate-700 cursor-pointer">
                 <input
                   type="checkbox"
@@ -916,8 +990,21 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
                   className="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-900"
                 />
                 <span>
-                  <strong>Mandatory Anti-Broker Declaration:</strong> I am the legal title holder /
+                  <strong>1. Mandatory Anti-Broker Declaration:</strong> I am the legal title holder /
                   authorized owner and NOT a real estate broker or duplicate account.
+                </span>
+              </label>
+
+              <label className="flex items-start gap-2.5 text-xs text-slate-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={ownerNonEscrow}
+                  onChange={(e) => setOwnerNonEscrow(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-900"
+                />
+                <span>
+                  <strong>2. Non-Escrow &amp; Admin Delegation:</strong> Security deposits and rent
+                  move directly to my bank / NRO account; Admin facilitates drafting &amp; SRO filings.
                 </span>
               </label>
 
@@ -929,18 +1016,36 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
                   className="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-900"
                 />
                 <span>
-                  I strictly accept the Terms &amp; Conditions, DPDP Privacy Policy, Non-Escrow
-                  Notice, and Indian User Data Retention Policy.
+                  <strong>3. Terms &amp; Indian Data Policy:</strong> I strictly accept the Terms &amp;
+                  Conditions, DPDP Privacy Policy, Non-Escrow Notice, and Indian User Data Retention
+                  Policy.
+                </span>
+              </label>
+
+              <label className="flex items-start gap-2.5 text-xs font-medium text-blue-950 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={ownerReadAll}
+                  onChange={(e) => setOwnerReadAll(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 rounded border-blue-400 text-blue-900"
+                />
+                <span>
+                  <strong>4. Read Confirmation:</strong> I have read every owner requirement above
+                  before registering.
                 </span>
               </label>
             </div>
 
             <button
               type="submit"
-              disabled={submitting}
-              className="w-full rounded-lg bg-blue-900 px-5 py-2.5 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-60 cursor-pointer"
+              disabled={submitting || !ownerGate.ready}
+              className="w-full rounded-lg bg-blue-900 px-5 py-2.5 text-xs font-semibold text-white hover:bg-blue-800 disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-600 cursor-pointer"
             >
-              {submitting ? 'Creating Owner Workspace...' : 'Complete Owner / NRI Registration'}
+              {submitting
+                ? 'Creating Owner Workspace...'
+                : ownerGate.ready
+                ? 'Complete Owner / NRI Registration'
+                : `Read & Check All 4 List Items First (${ownerGate.remainingCount} left)`}
             </button>
           </form>
         )}
@@ -1071,25 +1176,48 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
               />
             </div>
 
-            <label className="flex items-start gap-2.5 text-xs text-slate-700 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={admTermsAccepted}
-                onChange={(e) => setAdmTermsAccepted(e.target.checked)}
-                className="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-900"
-              />
-              <span>
-                I accept the Terms, Confidentiality Obligations, DPDP Privacy Policy, and 180-day
-                CERT-In Admin Audit Retention Policy.
-              </span>
-            </label>
+            <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs font-bold text-slate-900">
+                  Admin Staff Approval &amp; Audit Checklist ({2 - adminGate.remainingCount}/2 checked)
+                </p>
+              </div>
+              <label className="flex items-start gap-2.5 text-xs text-slate-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={admGateAck}
+                  onChange={(e) => setAdmGateAck(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-900"
+                />
+                <span>
+                  1. I understand Admin Desk permissions stay strictly locked until an authorized
+                  Platform Admin confirms my credentials.
+                </span>
+              </label>
+              <label className="flex items-start gap-2.5 text-xs text-slate-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={admTermsAccepted}
+                  onChange={(e) => setAdmTermsAccepted(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-900"
+                />
+                <span>
+                  2. I accept the Terms, Confidentiality Obligations, DPDP Privacy Policy, and
+                  180-day CERT-In Admin Audit Retention Policy.
+                </span>
+              </label>
+            </div>
 
             <button
               type="submit"
-              disabled={submitting}
-              className="w-full rounded-lg bg-slate-900 px-5 py-2.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-60 cursor-pointer"
+              disabled={submitting || !adminGate.ready}
+              className="w-full rounded-lg bg-slate-900 px-5 py-2.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-600 cursor-pointer"
             >
-              {submitting ? 'Submitting...' : 'Submit Admin Registration for Approval'}
+              {submitting
+                ? 'Submitting...'
+                : adminGate.ready
+                ? 'Submit Admin Registration for Approval'
+                : `Check Both Confirmations to Apply (${adminGate.remainingCount} left)`}
             </button>
           </form>
         )}

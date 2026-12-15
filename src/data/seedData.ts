@@ -7,6 +7,7 @@ import type {
   DepositOperation,
   FaqItem,
   FeedbackReview,
+  HeroSlide,
   HistoryRecord,
   IndianLawItem,
   Listing,
@@ -18,6 +19,59 @@ import type {
 } from '../types/domain';
 
 export const HERO_IMAGE_URL = '/src/assets/images/hero_mumbai_apartment_1797164681907.jpg';
+
+export const HERO_SLIDES: HeroSlide[] = [
+  {
+    id: 'slide-worli-nri',
+    imageUrl: '/src/assets/images/hero_mumbai_apartment_1797164681907.jpg',
+    tag: 'Direct NRI Flat · Zero Brokerage',
+    city: 'Mumbai · Worli Sea Face',
+    title: 'Sea-Facing 2BHK with Sec. 55 Biometric e-Registration',
+    subtitle: 'Direct Singapore NRI owner · FEMA NRO compliant · Bandra East Paralegal execution',
+    propertyCode: 'MUM-WRL-101',
+    natureFilter: 'Residential',
+  },
+  {
+    id: 'slide-bkc-office',
+    imageUrl: '/src/assets/images/commercial_office_mumbai_1797327790460.jpg',
+    tag: 'Commercial Office · BKC G-Block',
+    city: 'Mumbai · Bandra Kurla Complex',
+    title: '1,850 sq.ft Grade-A Warm-Shell Suite for Corporate Teams',
+    subtitle: 'OC & Fire NOC certified · Direct Sub-Registrar Registered Lease · Zero Broker Pool',
+    propertyCode: 'MUM-BKC-904',
+    natureFilter: 'Commercial',
+  },
+  {
+    id: 'slide-indiranagar-retail',
+    imageUrl: '/src/assets/images/retail_showroom_bengaluru_1797327790496.jpg',
+    tag: 'High-Street Retail · Kaveri 2.0 e-Stamp',
+    city: 'Bengaluru · 12th Main Indiranagar',
+    title: '920 sq.ft Ground Showroom with 28ft Glass Street Frontage',
+    subtitle: 'Commercial Khata & Signage NOC · Direct Landlord Settlement · Zero Commission',
+    propertyCode: 'BLR-RET-915',
+    natureFilter: 'Commercial',
+  },
+  {
+    id: 'slide-hauz-khas-coliving',
+    imageUrl: '/src/assets/images/listing_delhi_coliving_1797164682309.jpg',
+    tag: 'Co-Living & PG · Delhi Suraksha KYC',
+    city: 'Delhi NCR · Hauz Khas Enclave',
+    title: 'Private Architect-Designed Loft Suite near Green Park Metro',
+    subtitle: 'Direct NRI owner · BNS Sec. 223 Police Verification & SHCIL e-Stamp filed by Desk',
+    propertyCode: 'DEL-HKV-412',
+    natureFilter: 'Shared / PG',
+  },
+  {
+    id: 'slide-jubilee-duplex',
+    imageUrl: '/src/assets/images/listing_hyderabad_villa_1797164681873.jpg',
+    tag: 'Independent Duplex · Registered Sec. 17 Lease',
+    city: 'Hyderabad · Jubilee Hills Road 36',
+    title: '2,650 sq.ft Private Courtyard Villa with 2 Covered Garages',
+    subtitle: 'GHMC PTIN schedule verified · Transparent non-escrow deposit tracking',
+    propertyCode: 'HYD-JBH-509',
+    natureFilter: 'Landed / Estate',
+  },
+];
 
 export const PROPERTY_DEFINITIONS: PropertyDefinition[] = [
   {
@@ -399,7 +453,7 @@ export const INITIAL_LISTINGS: Listing[] = [
     antiBrokerDeclared: true,
     status: 'active',
     reportCount: 0,
-    imageUrl: '',
+    imageUrl: '/src/assets/images/commercial_office_mumbai_1797327790460.jpg',
     description:
       'Direct NRI owner commercial studio suitable for design consultants, legal/CA chambers, or quiet remote teams. Tamil Nadu Regulation of Rights and Responsibilities of Landlords and Tenants Act (TNRRRLT) compliant written submission.',
     features: [
@@ -534,7 +588,7 @@ export const INITIAL_LISTINGS: Listing[] = [
     antiBrokerDeclared: true,
     status: 'active',
     reportCount: 0,
-    imageUrl: '',
+    imageUrl: '/src/assets/images/commercial_office_mumbai_1797327790460.jpg',
     description:
       'Direct NRI commercial strata suite in BKC G-Block with conference cabin, 24 workstations, and OC/Fire NOC certified. 36-month Registered Commercial Lease prepared and executed at Bandra Sub-Registrar by Admin Desk.',
     features: [
@@ -580,7 +634,7 @@ export const INITIAL_LISTINGS: Listing[] = [
     antiBrokerDeclared: true,
     status: 'active',
     reportCount: 0,
-    imageUrl: '',
+    imageUrl: '/src/assets/images/retail_showroom_bengaluru_1797327790496.jpg',
     description:
       '28-foot toughened glass frontage directly on Indiranagar retail corridor. Zero brokerage. Ideal for D2C flagship, optical clinic, or boutique café (non-heavy-kitchen). Commercial Khata & signage fascia NOC included.',
     features: [
@@ -625,7 +679,7 @@ export const INITIAL_LISTINGS: Listing[] = [
     antiBrokerDeclared: true,
     status: 'active',
     reportCount: 0,
-    imageUrl: '',
+    imageUrl: '/src/assets/images/retail_showroom_bengaluru_1797327790496.jpg',
     description:
       'Direct owner PEB industrial storage godown with 2 dock-leveler truck bays, 5T/sqm FM2 tremie floor, and Fire NOC. Suitable for e-commerce fulfillment, auto spares, or FMCG distribution. Registered MIDC lease drafted by Admin Desk.',
     features: [

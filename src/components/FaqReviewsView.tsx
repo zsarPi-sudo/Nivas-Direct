@@ -1,8 +1,15 @@
 import React, { useMemo, useState } from 'react';
 import { CheckCircle2, ChevronDown, ChevronUp, Mail, MessageSquarePlus, Search, Star } from 'lucide-react';
-import type { AppLanguage, FaqItem, FeedbackReview, PremisesType } from '../types/domain';
+import type {
+  AdvertiserAd,
+  AppLanguage,
+  FaqItem,
+  FeedbackReview,
+  PremisesType,
+} from '../types/domain';
 import { t } from '../utils/i18n';
 import { validateFeedbackReview } from '../utils/platformLogic';
+import { SponsoredAdSlot } from './SponsoredAdSlot';
 
 interface FaqReviewsViewProps {
   language: AppLanguage;
@@ -10,6 +17,8 @@ interface FaqReviewsViewProps {
   reviews: FeedbackReview[];
   defaultAuthorName: string;
   defaultAuthorEmail?: string;
+  ads?: AdvertiserAd[];
+  onOpenBusinessContact?: () => void;
   onAddReview: (review: Omit<FeedbackReview, 'id' | 'authorId' | 'createdAt'>) => void;
 }
 
@@ -41,6 +50,8 @@ export const FaqReviewsView: React.FC<FaqReviewsViewProps> = ({
   reviews,
   defaultAuthorName,
   defaultAuthorEmail = '',
+  ads = [],
+  onOpenBusinessContact,
   onAddReview,
 }) => {
   const [faqCategory, setFaqCategory] = useState<'All' | FaqItem['category']>('All');
@@ -484,6 +495,12 @@ export const FaqReviewsView: React.FC<FaqReviewsViewProps> = ({
           </form>
         </div>
       </div>
+
+      <SponsoredAdSlot
+        ads={ads}
+        placement="faq_reviews"
+        onOpenBusinessContact={onOpenBusinessContact}
+      />
     </section>
   );
 };

@@ -8,7 +8,7 @@ import type {
   PropertyNatureCategory,
   TenantPreference,
 } from '../types/domain';
-import { validateAntiBrokerListing } from '../utils/platformLogic';
+import { canProceedWithChecklist, validateAntiBrokerListing } from '../utils/platformLogic';
 
 interface PostPropertyModalProps {
   ownerName: string;
@@ -66,10 +66,24 @@ export const PostPropertyModal: React.FC<PostPropertyModalProps> = ({
   const [parkingSlot, setParkingSlot] = useState('1 Covered Stilt Slot');
 
   const [antiBrokerDeclared, setAntiBrokerDeclared] = useState(false);
+  const [scheduleAccurateDeclared, setScheduleAccurateDeclared] = useState(false);
+  const [nonEscrowPolicyDeclared, setNonEscrowPolicyDeclared] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const publishChecklistGate = canProceedWithChecklist([
+    antiBrokerDeclared,
+    scheduleAccurateDeclared,
+    nonEscrowPolicyDeclared,
+  ]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!publishChecklistGate.ready) {
+      setError(
+        `Read and check all 3 owner compliance declarations before publishing (${publishChecklistGate.remainingCount} remaining).`
+      );
+      return;
+    }
     const check = validateAntiBrokerListing({
       title,
       city,
@@ -499,7 +513,16 @@ export const PostPropertyModal: React.FC<PostPropertyModalProps> = ({
             </div>
           </div>
 
-          <div className="space-y-2.5 rounded-xl border border-slate-200 bg-slate-50 p-4">
+          <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-4">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs font-bold text-slate-900">
+                Mandatory Owner Compliance List (Read &amp; Check All 3 Items)
+              </p>
+              <span className="font-mono text-[11px] font-semibold text-blue-900">
+                {3 - publishChecklistGate.remainingCount}/3 checked
+              </span>
+            </div>
+
             <label className="flex items-start gap-2.5 text-xs text-slate-700 cursor-pointer">
               <input
                 type="checkbox"
@@ -508,8 +531,8 @@ export const PostPropertyModal: React.FC<PostPropertyModalProps> = ({
                 className="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-900"
               />
               <span>
-                <strong>I am an NRI Owner</strong> (surfaces FEMA NRO account &amp; Section 195 TDS /
-                Section 197 LDC guidance for tenants).
+                <strong>Optional NRI Owner Status:</strong> I reside outside India (NRI / OCI owner)
+                and require FEMA NRO account &amp; Section 195 TDS / Section 197 LDC guidance.
               </span>
             </label>
 
@@ -521,9 +544,37 @@ export const PostPropertyModal: React.FC<PostPropertyModalProps> = ({
                 className="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-900"
               />
               <span>
-                <strong>Mandatory Anti-Broker Declaration:</strong> I affirm I am the direct
-                owner/manager and NOT a real estate broker or pooling agent. I understand fake or
-                broker listings are permanently removed.
+                <strong>1. Mandatory Anti-Broker Declaration:</strong> I affirm I am the direct
+                owner/manager and NOT a real estate broker or pooling agent. Fake or broker listings
+                are permanently removed.
+              </span>
+            </label>
+
+            <label className="flex items-start gap-2.5 text-xs text-slate-700 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={scheduleAccurateDeclared}
+                onChange={(e) => setScheduleAccurateDeclared(e.target.checked)}
+                className="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-900"
+              />
+              <span>
+                <strong>2. Property Schedule &amp; CTS Accuracy:</strong> The CTS/Survey/Khata
+                reference, 4-direction boundaries, carpet area, and Annexure-B fixtures listed above
+                are accurate for physical Leave &amp; License drafting.
+              </span>
+            </label>
+
+            <label className="flex items-start gap-2.5 text-xs text-slate-700 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={nonEscrowPolicyDeclared}
+                onChange={(e) => setNonEscrowPolicyDeclared(e.target.checked)}
+                className="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-900"
+              />
+              <span>
+                <strong>3. Non-Escrow, Terms &amp; DPDP Consent:</strong> I acknowledge rent and
+                security deposits settle directly with the tenant (zero platform escrow) and accept
+                DPDP publication governance.
               </span>
             </label>
           </div>
@@ -544,9 +595,12 @@ export const PostPropertyModal: React.FC<PostPropertyModalProps> = ({
             </button>
             <button
               type="submit"
-              className="rounded-lg bg-blue-900 px-5 py-2.5 text-xs font-semibold text-white hover:bg-blue-800 cursor-pointer"
+              disabled={!publishChecklistGate.ready}
+              className="rounded-lg bg-blue-900 px-5 py-2.5 text-xs font-semibold text-white hover:bg-blue-800 disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-600 cursor-pointer"
             >
-              Publish Direct Property
+              {publishChecklistGate.ready
+                ? 'Publish Direct Property'
+                : `Check All 3 Items to Publish (${publishChecklistGate.remainingCount} left)`}
             </button>
           </div>
         </form>

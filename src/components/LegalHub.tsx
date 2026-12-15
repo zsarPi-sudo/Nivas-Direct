@@ -1,8 +1,14 @@
 import React, { useEffect, useState } from 'react';
 import { BookOpen, Calculator, CheckCircle2, Database, Scale, ShieldAlert, ShieldCheck } from 'lucide-react';
 import { FALLBACK_INDIAN_LAWS } from '../data/seedData';
-import type { AcceptanceChecklistState, AppLanguage, IndianLawItem } from '../types/domain';
+import type {
+  AcceptanceChecklistState,
+  AdvertiserAd,
+  AppLanguage,
+  IndianLawItem,
+} from '../types/domain';
 import { validateAcceptanceChecklist } from '../utils/platformLogic';
+import { SponsoredAdSlot } from './SponsoredAdSlot';
 import { StampDutyCalculator } from './StampDutyCalculator';
 
 export type LegalHubTab = 'laws' | 'stampDuty' | 'disclaimer' | 'terms' | 'privacy' | 'retention';
@@ -11,16 +17,22 @@ interface LegalHubProps {
   language?: AppLanguage;
   initialTab?: LegalHubTab;
   checklist: AcceptanceChecklistState;
+  ads?: AdvertiserAd[];
   onUpdateChecklist: (next: AcceptanceChecklistState) => void;
   onNavigateToDelegation?: () => void;
+  onOpenTeamDesk?: () => void;
+  onOpenBusinessContact?: () => void;
 }
 
 export const LegalHub: React.FC<LegalHubProps> = ({
   language = 'en',
   initialTab = 'laws',
   checklist,
+  ads = [],
   onUpdateChecklist,
   onNavigateToDelegation,
+  onOpenTeamDesk,
+  onOpenBusinessContact,
 }) => {
   const [laws, setLaws] = useState<IndianLawItem[]>(FALLBACK_INDIAN_LAWS);
   const [activeTab, setActiveTab] = useState<LegalHubTab>(initialTab);
@@ -118,10 +130,16 @@ export const LegalHub: React.FC<LegalHubProps> = ({
       )}
 
       {activeTab === 'stampDuty' && (
-        <div className="mt-8">
+        <div className="mt-8 space-y-6">
           <StampDutyCalculator
             language={language}
             onDelegateToAdmin={onNavigateToDelegation}
+            onOpenTeamDesk={onOpenTeamDesk}
+          />
+          <SponsoredAdSlot
+            placement="legal_calculator"
+            ads={ads}
+            onOpenBusinessContact={onOpenBusinessContact}
           />
         </div>
       )}
@@ -257,14 +275,28 @@ export const LegalHub: React.FC<LegalHubProps> = ({
                 {checkStatus.acceptedAll ? (
                   <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-800">
                     <CheckCircle2 className="h-4 w-4 text-emerald-700" aria-hidden="true" />
-                    All 5 acknowledgements recorded. Ready to delegate operations.
+                    All 5 acknowledgements read &amp; checked. Ready to proceed.
                   </span>
                 ) : (
-                  <span className="font-medium text-slate-700">
-                    {checkStatus.missingCount} item(s) remaining to complete strict acceptance.
+                  <span className="font-medium text-amber-800">
+                    {checkStatus.missingCount} checklist item(s) remaining—you must read and check
+                    all items before proceeding to Admin delegation.
                   </span>
                 )}
               </div>
+
+              {onNavigateToDelegation && (
+                <button
+                  type="button"
+                  disabled={!checkStatus.acceptedAll}
+                  onClick={onNavigateToDelegation}
+                  className="mt-4 w-full rounded-lg bg-blue-900 px-4 py-2.5 text-xs font-semibold text-white hover:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
+                >
+                  {checkStatus.acceptedAll
+                    ? 'Proceed to Admin Delegation & Stamp Desk'
+                    : `Read & check ${checkStatus.missingCount} remaining item(s) to proceed`}
+                </button>
+              )}
             </div>
           </div>
         </div>

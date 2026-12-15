@@ -147,8 +147,39 @@ interface ServerAccount {
   isNRI: boolean;
   city: string;
   country: string;
+  verificationStatus: 'unverified' | 'pending' | 'verified';
+  accountStatus: 'active' | 'suspended';
   passwordHash: string;
   termsPrivacyRetentionAccepted: boolean;
+  createdAt: string;
+}
+
+interface ServerAdvertiserAd {
+  id: string;
+  advertiserName: string;
+  headline: string;
+  description: string;
+  targetUrl: string;
+  ctaLabel: string;
+  placement: string;
+  imageUrl?: string;
+  active: boolean;
+  createdByEmail: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+interface ServerBusinessInquiry {
+  id: string;
+  contactName: string;
+  companyName: string;
+  email: string;
+  phone: string;
+  category: string;
+  targetSection: string;
+  budgetOrPortfolioNote: string;
+  message: string;
+  status: 'new' | 'reviewed' | 'responded';
   createdAt: string;
 }
 
@@ -160,7 +191,18 @@ interface SessionRecord {
 
 const accountsByEmail = new Map<string, ServerAccount>();
 const sessionsByToken = new Map<string, SessionRecord>();
+const serverAds: ServerAdvertiserAd[] = [];
+const serverBusinessInquiries: ServerBusinessInquiry[] = [];
 let adminClaimed = false;
+
+function isSafeHttpUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url.trim());
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
 
 function sanitizeUser(acc: ServerAccount) {
   return {
@@ -175,6 +217,9 @@ function sanitizeUser(acc: ServerAccount) {
     city: acc.city,
     country: acc.country,
     kycRef: acc.kycRef,
+    verificationStatus: acc.verificationStatus,
+    accountStatus: acc.accountStatus,
+    createdAt: acc.createdAt,
     authProvider: 'server' as const,
   };
 }
@@ -346,6 +391,8 @@ async function startServer() {
         isNRI: false,
         city: 'Mumbai',
         country: 'India',
+        verificationStatus: 'verified',
+        accountStatus: 'active',
         passwordHash: hashPassword(passcode),
         termsPrivacyRetentionAccepted: true,
         createdAt: new Date().toISOString(),
@@ -420,6 +467,8 @@ async function startServer() {
       isNRI: role === 'owner' ? isNRI : false,
       city: city || 'Mumbai',
       country: country || 'India',
+      verificationStatus: 'pending',
+      accountStatus: 'active',
       passwordHash: hashPassword(password),
       termsPrivacyRetentionAccepted: true,
       createdAt: new Date().toISOString(),
@@ -492,6 +541,8 @@ async function startServer() {
       isNRI: false,
       city,
       country: 'India',
+      verificationStatus: 'pending',
+      accountStatus: 'active',
       passwordHash: hashPassword(password),
       termsPrivacyRetentionAccepted: true,
       createdAt: new Date().toISOString(),
@@ -553,6 +604,8 @@ async function startServer() {
           isNRI: false,
           city: 'Mumbai',
           country: 'India',
+          verificationStatus: 'verified',
+          accountStatus: 'active',
           passwordHash: hashPassword(password),
           termsPrivacyRetentionAccepted: true,
           createdAt: new Date().toISOString(),
@@ -580,6 +633,12 @@ async function startServer() {
     const account = accountsByEmail.get(email);
     if (!account || !verifyPassword(password, account.passwordHash)) {
       res.status(401).json({ error: 'Invalid email or password.' });
+      return;
+    }
+    if (account.accountStatus === 'suspended') {
+      res.status(403).json({
+        error: 'This account has been suspended by Platform Administration. Contact zsarfreelance@gmail.com for review.',
+      });
       return;
     }
 
@@ -677,6 +736,273 @@ async function startServer() {
       dispatchedAt: new Date().toISOString(),
       mailtoHref: `mailto:${BOOTSTRAP_ADMIN_EMAIL}?subject=${subject}&body=${mailBody}`,
     });
+  });
+
+  // --- Contact for Business (Sponsors, Advertisers, Cross-Promotion, Agencies, Property Managers) ---
+  app.post('/api/business/inquire', (req: Request, res: Response) => {
+    if (!checkRateLimit(`biz:${req.ip || 'local'}`, 25, 15 * 60 * 1000)) {
+      res.status(429).json({ error: 'Too many business inquiries sent. Please try again shortly.' });
+      return;
+    }
+    const body = req.body ?? {};
+    const contactName = typeof body.contactName === 'string' ? body.contactName.trim() : '';
+    const companyName = typeof body.companyName === 'string' ? body.companyName.trim() : '';
+    const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
+    const phone = typeof body.phone === 'string' ? body.phone.trim() : '';
+    const category =
+      typeof body.category === 'string' ? body.category.trim() : 'Sponsor / Brand Partner';
+    const targetSection =
+      typeof body.targetSection === 'string' ? body.targetSection.trim().slice(0, 80) : 'All Placements';
+    const budgetOrPortfolioNote =
+      typeof body.budgetOrPortfolioNote === 'string'
+        ? body.budgetOrPortfolioNote.trim().slice(0, 160)
+        : '';
+    const message = typeof body.message === 'string' ? body.message.trim() : '';
+
+    if (
+      contactName.length < 2 ||
+      companyName.length < 2 ||
+      !email.includes('@') ||
+      normalizePhoneDigits(phone).length < 8 ||
+      message.length < 10 ||
+      message.length > 1200
+    ) {
+      res.status(400).json({
+        error: 'Provide valid contact name, firm/agency name, email, 8+ digit phone, and inquiry message (min 10 chars).',
+      });
+      return;
+    }
+
+    const inquiry: ServerBusinessInquiry = {
+      id: `biz-${crypto.randomBytes(5).toString('hex')}`,
+      contactName,
+      companyName,
+      email,
+      phone,
+      category,
+      targetSection,
+      budgetOrPortfolioNote,
+      message,
+      status: 'new',
+      createdAt: new Date().toISOString(),
+    };
+    serverBusinessInquiries.unshift(inquiry);
+
+    const subject = encodeURIComponent(
+      `[NivasDirect Business · ${category}] ${companyName} (${contactName})`
+    );
+    const mailBody = encodeURIComponent(
+      `Inquiry ID: ${inquiry.id}\nContact: ${contactName}\nFirm / Agency: ${companyName}\nEmail: ${email}\nPhone: ${phone}\nCategory: ${category}\nTarget Placement / Scope: ${targetSection}\nBudget / Portfolio: ${budgetOrPortfolioNote || 'Not specified'}\n\nMessage:\n${message}`
+    );
+
+    res.status(201).json({
+      inquiry,
+      targetEmail: BOOTSTRAP_ADMIN_EMAIL,
+      mailtoHref: `mailto:${BOOTSTRAP_ADMIN_EMAIL}?subject=${subject}&body=${mailBody}`,
+    });
+  });
+
+  app.get('/api/business/inquiries', (req: Request, res: Response) => {
+    const actor = getAuthenticatedAccount(req);
+    if (!actor || actor.role !== 'admin' || !actor.isApprovedAdmin) {
+      res.status(403).json({ error: 'Approved Admin authorization required.' });
+      return;
+    }
+    res.json({ inquiries: serverBusinessInquiries });
+  });
+
+  app.patch('/api/business/inquiries/:id', (req: Request, res: Response) => {
+    const actor = getAuthenticatedAccount(req);
+    if (!actor || actor.role !== 'admin' || !actor.isApprovedAdmin) {
+      res.status(403).json({ error: 'Approved Admin authorization required.' });
+      return;
+    }
+    const target = serverBusinessInquiries.find((i) => i.id === req.params.id);
+    if (!target) {
+      res.status(404).json({ error: 'Business inquiry not found.' });
+      return;
+    }
+    const nextStatus = req.body?.status;
+    if (nextStatus === 'new' || nextStatus === 'reviewed' || nextStatus === 'responded') {
+      target.status = nextStatus;
+    }
+    res.json({ inquiry: target });
+  });
+
+  // --- Developer-Only Advertiser Link Management (zsarfreelance@gmail.com only) ---
+  const ALLOWED_AD_PLACEMENTS = new Set([
+    'browse_banner',
+    'legal_calculator',
+    'faq_reviews',
+    'support_page',
+    'workspace_footer',
+  ]);
+
+  app.get('/api/ads', (req: Request, res: Response) => {
+    const actor = getAuthenticatedAccount(req);
+    const isDeveloper = actor && actor.email.toLowerCase() === BOOTSTRAP_ADMIN_EMAIL;
+    const ads = isDeveloper ? serverAds : serverAds.filter((a) => a.active);
+    res.json({ ads });
+  });
+
+  app.post('/api/ads', (req: Request, res: Response) => {
+    const actor = getAuthenticatedAccount(req);
+    if (!actor || actor.email.toLowerCase() !== BOOTSTRAP_ADMIN_EMAIL) {
+      res.status(403).json({ error: 'Developer authorization (zsarfreelance@gmail.com) required to manage ad links.' });
+      return;
+    }
+    const body = req.body ?? {};
+    const advertiserName = typeof body.advertiserName === 'string' ? body.advertiserName.trim() : '';
+    const headline = typeof body.headline === 'string' ? body.headline.trim() : '';
+    const description = typeof body.description === 'string' ? body.description.trim() : '';
+    const targetUrl = typeof body.targetUrl === 'string' ? body.targetUrl.trim() : '';
+    const ctaLabel = typeof body.ctaLabel === 'string' ? body.ctaLabel.trim() : 'Visit Partner';
+    const placement = typeof body.placement === 'string' ? body.placement.trim() : 'browse_banner';
+    const imageUrl = typeof body.imageUrl === 'string' ? body.imageUrl.trim() : '';
+
+    if (
+      advertiserName.length < 2 ||
+      headline.length < 4 ||
+      description.length < 8 ||
+      !isSafeHttpUrl(targetUrl) ||
+      !ALLOWED_AD_PLACEMENTS.has(placement) ||
+      (imageUrl && !isSafeHttpUrl(imageUrl))
+    ) {
+      res.status(400).json({ error: 'Provide valid sponsor name, headline, description, https:// URL, and placement slot.' });
+      return;
+    }
+    const now = new Date().toISOString();
+    const ad: ServerAdvertiserAd = {
+      id: typeof body.id === 'string' && /^[a-zA-Z0-9_-]{3,80}$/.test(body.id) ? body.id : `ad-${crypto.randomBytes(5).toString('hex')}`,
+      advertiserName,
+      headline,
+      description,
+      targetUrl,
+      ctaLabel: ctaLabel.slice(0, 32) || 'Visit Partner',
+      placement,
+      imageUrl: imageUrl || undefined,
+      active: body.active !== false,
+      createdByEmail: BOOTSTRAP_ADMIN_EMAIL,
+      createdAt: now,
+      updatedAt: now,
+    };
+    const existingIdx = serverAds.findIndex((item) => item.id === ad.id);
+    if (existingIdx >= 0) {
+      serverAds[existingIdx] = ad;
+    } else {
+      serverAds.unshift(ad);
+    }
+    res.status(201).json({ ad });
+  });
+
+  app.patch('/api/ads/:id', (req: Request, res: Response) => {
+    const actor = getAuthenticatedAccount(req);
+    if (!actor || actor.email.toLowerCase() !== BOOTSTRAP_ADMIN_EMAIL) {
+      res.status(403).json({ error: 'Developer authorization required.' });
+      return;
+    }
+    const ad = serverAds.find((item) => item.id === req.params.id);
+    if (!ad) {
+      res.status(404).json({ error: 'Ad slot not found.' });
+      return;
+    }
+    if (typeof req.body?.active === 'boolean') ad.active = req.body.active;
+    if (typeof req.body?.targetUrl === 'string' && isSafeHttpUrl(req.body.targetUrl)) {
+      ad.targetUrl = req.body.targetUrl.trim();
+    }
+    if (typeof req.body?.placement === 'string' && ALLOWED_AD_PLACEMENTS.has(req.body.placement)) {
+      ad.placement = req.body.placement;
+    }
+    ad.updatedAt = new Date().toISOString();
+    res.json({ ad });
+  });
+
+  app.delete('/api/ads/:id', (req: Request, res: Response) => {
+    const actor = getAuthenticatedAccount(req);
+    if (!actor || actor.email.toLowerCase() !== BOOTSTRAP_ADMIN_EMAIL) {
+      res.status(403).json({ error: 'Developer authorization required.' });
+      return;
+    }
+    const idx = serverAds.findIndex((item) => item.id === req.params.id);
+    if (idx >= 0) {
+      serverAds.splice(idx, 1);
+    }
+    res.json({ deleted: true, id: req.params.id });
+  });
+
+  // --- Admin User Management Console (Approved Admin only) ---
+  app.get('/api/admin/users', (req: Request, res: Response) => {
+    const actor = getAuthenticatedAccount(req);
+    if (!actor || actor.role !== 'admin' || !actor.isApprovedAdmin) {
+      res.status(403).json({ error: 'Approved Admin access required.' });
+      return;
+    }
+    res.json({ users: Array.from(accountsByEmail.values()).map(sanitizeUser) });
+  });
+
+  app.patch('/api/admin/users/:uid', (req: Request, res: Response) => {
+    const actor = getAuthenticatedAccount(req);
+    if (!actor || actor.role !== 'admin' || !actor.isApprovedAdmin) {
+      res.status(403).json({ error: 'Approved Admin access required.' });
+      return;
+    }
+    let target: ServerAccount | undefined;
+    for (const acc of accountsByEmail.values()) {
+      if (acc.uid === req.params.uid) {
+        target = acc;
+        break;
+      }
+    }
+    if (!target) {
+      res.status(404).json({ error: 'User account not found on server.' });
+      return;
+    }
+    if (target.email === BOOTSTRAP_ADMIN_EMAIL && req.body?.accountStatus === 'suspended') {
+      res.status(400).json({ error: 'Cannot suspend the Principal Platform Admin.' });
+      return;
+    }
+    const body = req.body ?? {};
+    if (body.verificationStatus === 'verified' || body.verificationStatus === 'pending' || body.verificationStatus === 'unverified') {
+      target.verificationStatus = body.verificationStatus;
+    }
+    if (body.accountStatus === 'active' || body.accountStatus === 'suspended') {
+      target.accountStatus = body.accountStatus;
+      if (target.accountStatus === 'suspended') {
+        for (const [tok, sess] of sessionsByToken.entries()) {
+          if (sess.uid === target.uid) sessionsByToken.delete(tok);
+        }
+      }
+    }
+    if ((body.role === 'owner' || body.role === 'tenant') && target.role !== 'admin') {
+      target.role = body.role;
+    }
+    if (typeof body.isNRI === 'boolean') {
+      target.isNRI = body.isNRI;
+    }
+    res.json({ user: sanitizeUser(target) });
+  });
+
+  app.delete('/api/admin/users/:uid', (req: Request, res: Response) => {
+    const actor = getAuthenticatedAccount(req);
+    if (!actor || actor.role !== 'admin' || !actor.isApprovedAdmin) {
+      res.status(403).json({ error: 'Approved Admin access required.' });
+      return;
+    }
+    for (const [emailKey, acc] of accountsByEmail.entries()) {
+      if (acc.uid === req.params.uid) {
+        if (acc.email === BOOTSTRAP_ADMIN_EMAIL || acc.uid === actor.uid) {
+          res.status(400).json({ error: 'Cannot remove Principal Admin or currently active session account.' });
+          return;
+        }
+        accountsByEmail.delete(emailKey);
+        for (const [tok, sess] of sessionsByToken.entries()) {
+          if (sess.uid === acc.uid) sessionsByToken.delete(tok);
+        }
+        res.json({ deleted: true, uid: acc.uid });
+        return;
+      }
+    }
+    res.status(404).json({ error: 'User account not found.' });
   });
 
   // --- Server-Side Gemini AI Assistant for Search Refinement & Workspace Management ---

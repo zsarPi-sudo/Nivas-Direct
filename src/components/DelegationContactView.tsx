@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import {
+  Briefcase,
   Building2,
   CheckCircle2,
   FileCheck2,
@@ -12,9 +13,18 @@ import {
   ShieldCheck,
   Terminal,
 } from 'lucide-react';
-import type { AcceptanceChecklistState, AppLanguage, UserRole } from '../types/domain';
+import type {
+  AcceptanceChecklistState,
+  AppLanguage,
+  BusinessPartnerCategory,
+  UserRole,
+} from '../types/domain';
 import { t } from '../utils/i18n';
-import { validateAcceptanceChecklist } from '../utils/platformLogic';
+import {
+  canProceedWithChecklist,
+  validateAcceptanceChecklist,
+  validateBusinessInquiryInput,
+} from '../utils/platformLogic';
 
 interface DelegationContactViewProps {
   language: AppLanguage;
@@ -27,13 +37,32 @@ interface DelegationContactViewProps {
     city: string;
     notes: string;
   }) => void;
+  onSubmitBusinessInquiry?: (payload: {
+    contactName: string;
+    companyName: string;
+    email: string;
+    phone: string;
+    category: BusinessPartnerCategory;
+    targetSection: string;
+    budgetOrPortfolioNote: string;
+    message: string;
+  }) => Promise<{ mailtoHref: string; targetEmail: string; inquiryId: string } | void>;
 }
+
+const BUSINESS_CATEGORIES: BusinessPartnerCategory[] = [
+  'Sponsor / Brand Partner',
+  'Advertiser / Ad Agency',
+  'Cross-Promotion Firm',
+  'Real Estate / Legal Agency',
+  'Property Manager / Portfolio Operator',
+];
 
 export const DelegationContactView: React.FC<DelegationContactViewProps> = ({
   language,
   checklist,
   onUpdateChecklist,
   onSubmitAdminDelegationTicket,
+  onSubmitBusinessInquiry,
 }) => {
   const [clientRole, setClientRole] = useState<'Owner' | 'Buyer' | 'Tenant / PG Guest'>('Owner');
   const [operationType, setOperationType] = useState('Physical Leave & License Registration');
@@ -41,6 +70,39 @@ export const DelegationContactView: React.FC<DelegationContactViewProps> = ({
   const [notes, setNotes] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [submittedRef, setSubmittedRef] = useState<string | null>(null);
+
+  // Contact for Business form state
+  const [bizContactName, setBizContactName] = useState('');
+  const [bizCompanyName, setBizCompanyName] = useState('');
+  const [bizEmail, setBizEmail] = useState('');
+  const [bizPhone, setBizPhone] = useState('');
+  const [bizCategory, setBizCategory] =
+    useState<BusinessPartnerCategory>('Sponsor / Brand Partner');
+  const [bizPlacement, setBizPlacement] = useState('Browse Hero & Banner');
+  const [bizBudget, setBizBudget] = useState('');
+  const [bizMessage, setBizMessage] = useState('');
+  const [bizChecklistNoBroker, setBizChecklistNoBroker] = useState(false);
+  const [bizChecklistTerms, setBizChecklistTerms] = useState(false);
+  const [bizSubmitting, setBizSubmitting] = useState(false);
+  const [bizError, setBizError] = useState<string | null>(null);
+  const [bizSuccess, setBizSuccess] = useState<{
+    inquiryId: string;
+    mailtoHref: string;
+    targetEmail: string;
+  } | null>(null);
+
+  const delegationChecklistGate = canProceedWithChecklist([
+    checklist.noBrokerConfirmation,
+    checklist.noEscrowAcknowledgement,
+    checklist.adminDelegationScope,
+    checklist.indianLawCompliance,
+    Boolean(checklist.termsPrivacyRetentionAccepted),
+  ]);
+
+  const businessChecklistGate = canProceedWithChecklist([
+    bizChecklistNoBroker,
+    bizChecklistTerms,
+  ]);
 
   const emailSubject = encodeURIComponent(
     `[NivasDirect ${clientRole}] ${operationType} (${city || 'India'})`
@@ -60,7 +122,7 @@ export const DelegationContactView: React.FC<DelegationContactViewProps> = ({
     const check = validateAcceptanceChecklist(checklist);
     if (!check.acceptedAll) {
       setError(
-        `Please accept all 5 Admin Delegation, Terms, Privacy & Data Retention disclaimers (${check.missingCount} remaining).`
+        `Read and check all 5 Admin Delegation, Terms, Privacy & Data Retention items before proceeding (${check.missingCount} remaining).`
       );
       return;
     }
@@ -79,8 +141,70 @@ export const DelegationContactView: React.FC<DelegationContactViewProps> = ({
     setNotes('');
   };
 
+  const handleBusinessSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!businessChecklistGate.ready) {
+      setBizError(
+        `Read and check both Business & Anti-Broker declarations before submitting (${businessChecklistGate.remainingCount} remaining).`
+      );
+      return;
+    }
+    const validation = validateBusinessInquiryInput({
+      contactName: bizContactName,
+      companyName: bizCompanyName,
+      email: bizEmail,
+      phone: bizPhone,
+      category: bizCategory,
+      targetSection: bizPlacement,
+      message: bizMessage,
+    });
+    if (!validation.valid) {
+      setBizError(validation.error || 'Verify all business inquiry fields.');
+      return;
+    }
+
+    setBizError(null);
+    setBizSubmitting(true);
+    try {
+      const payload = {
+        contactName: bizContactName.trim(),
+        companyName: bizCompanyName.trim(),
+        email: bizEmail.trim(),
+        phone: bizPhone.trim(),
+        category: bizCategory,
+        targetSection: bizPlacement,
+        budgetOrPortfolioNote: bizBudget.trim(),
+        message: bizMessage.trim(),
+      };
+      const result = onSubmitBusinessInquiry
+        ? await onSubmitBusinessInquiry(payload)
+        : undefined;
+
+      const fallbackSubject = encodeURIComponent(
+        `[NivasDirect Business · ${payload.category}] ${payload.companyName}`
+      );
+      const fallbackBody = encodeURIComponent(
+        `From: ${payload.contactName} (${payload.companyName})\nEmail: ${payload.email}\nPhone: ${payload.phone}\nPlacement/Scope: ${payload.targetSection}\n\n${payload.message}`
+      );
+
+      setBizSuccess({
+        inquiryId: result?.inquiryId || `BIZ-${Date.now().toString(36).toUpperCase()}`,
+        targetEmail: result?.targetEmail || 'zsarfreelance@gmail.com',
+        mailtoHref:
+          result?.mailtoHref ||
+          `mailto:zsarfreelance@gmail.com?subject=${fallbackSubject}&body=${fallbackBody}`,
+      });
+      setBizMessage('');
+      setBizBudget('');
+    } catch {
+      setBizError('Unable to submit inquiry right now. Please try again or email zsarfreelance@gmail.com.');
+    } finally {
+      setBizSubmitting(false);
+    }
+  };
+
   return (
-    <section className="mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:px-8 space-y-8">
+    <section className="mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:px-8 space-y-10">
       <div className="border-b border-slate-200 pb-6">
         <p className="text-xs font-semibold text-blue-900">
           Direct Client-to-Admin &amp; Legal Execution Desk
@@ -91,7 +215,11 @@ export const DelegationContactView: React.FC<DelegationContactViewProps> = ({
         <p className="mt-2 max-w-3xl text-sm leading-relaxed text-slate-600">
           Reach our platform developer, authorized Admin Desk, and paralegal registration team
           directly—with zero brokerage intermediaries. Connect via your email client, direct
-          WhatsApp chat, or log a tracked delegation ticket below.
+          WhatsApp chat, log a tracked delegation ticket, or submit a{' '}
+          <a href="#contact-for-business" className="font-semibold text-blue-900 underline">
+            Business / Sponsorship Inquiry
+          </a>{' '}
+          below.
         </p>
       </div>
 
@@ -169,8 +297,8 @@ export const DelegationContactView: React.FC<DelegationContactViewProps> = ({
               Platform Developer Desk
             </div>
             <p className="mt-1.5 text-xs leading-relaxed text-slate-600">
-              Technical support, role security verification, NRI multi-device access, and custom
-              housing society integration requests ·{' '}
+              Technical support, role security verification, NRI multi-device access, and advertiser
+              / business sponsorship management ·{' '}
               <a href="mailto:zsarfreelance@gmail.com" className="font-mono text-blue-900 underline">
                 zsarfreelance@gmail.com
               </a>
@@ -349,9 +477,14 @@ export const DelegationContactView: React.FC<DelegationContactViewProps> = ({
 
             {/* Strict 5-Item Acceptance Checklist */}
             <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-2.5">
-              <p className="text-xs font-bold text-slate-900">
-                Strict Acceptance Checklist (5/5 Required)
-              </p>
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs font-bold text-slate-900">
+                  Strict Acceptance List (Read &amp; Check All 5 Items)
+                </p>
+                <span className="font-mono text-[11px] font-semibold text-blue-900">
+                  {5 - delegationChecklistGate.remainingCount}/5 checked
+                </span>
+              </div>
               <label className="flex items-start gap-2 text-xs text-slate-700 cursor-pointer">
                 <input
                   type="checkbox"
@@ -361,7 +494,7 @@ export const DelegationContactView: React.FC<DelegationContactViewProps> = ({
                   }
                   className="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-900"
                 />
-                <span>Direct owner/tenant/buyer interaction only (zero broker involvement).</span>
+                <span>1. Direct owner/tenant/buyer interaction only (zero broker involvement).</span>
               </label>
               <label className="flex items-start gap-2 text-xs text-slate-700 cursor-pointer">
                 <input
@@ -372,7 +505,7 @@ export const DelegationContactView: React.FC<DelegationContactViewProps> = ({
                   }
                   className="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-900"
                 />
-                <span>Platform does not handle money or escrow; all payments occur directly.</span>
+                <span>2. Platform does not handle money or escrow; all payments occur directly.</span>
               </label>
               <label className="flex items-start gap-2 text-xs text-slate-700 cursor-pointer">
                 <input
@@ -383,7 +516,7 @@ export const DelegationContactView: React.FC<DelegationContactViewProps> = ({
                   }
                   className="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-900"
                 />
-                <span>Admin facilitates physical documentation &amp; handover with no adverse claims.</span>
+                <span>3. Admin facilitates physical documentation &amp; handover with no adverse claims.</span>
               </label>
               <label className="flex items-start gap-2 text-xs text-slate-700 cursor-pointer">
                 <input
@@ -394,7 +527,7 @@ export const DelegationContactView: React.FC<DelegationContactViewProps> = ({
                   }
                   className="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-900"
                 />
-                <span>Agreed to Indian statutory registration, Police KYC, &amp; NRI TDS mandates.</span>
+                <span>4. Agreed to Indian statutory registration, Police KYC, &amp; NRI TDS mandates.</span>
               </label>
               <label className="flex items-start gap-2 text-xs text-slate-700 cursor-pointer">
                 <input
@@ -409,7 +542,7 @@ export const DelegationContactView: React.FC<DelegationContactViewProps> = ({
                   className="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-900"
                 />
                 <span>
-                  Strictly accepted Terms &amp; Conditions, Privacy Policy, and Indian User Data
+                  5. Strictly accepted Terms &amp; Conditions, Privacy Policy, and Indian User Data
                   Retention Policy (DPDP Act, 2023 &amp; IT Act).
                 </span>
               </label>
@@ -424,23 +557,50 @@ export const DelegationContactView: React.FC<DelegationContactViewProps> = ({
             <div className="flex flex-col gap-3 sm:flex-row">
               <button
                 type="submit"
-                className="inline-flex flex-1 items-center justify-center gap-2 rounded-lg bg-blue-900 px-5 py-3 text-xs font-semibold text-white hover:bg-blue-800 cursor-pointer"
+                disabled={!delegationChecklistGate.ready}
+                className="inline-flex flex-1 items-center justify-center gap-2 rounded-lg bg-blue-900 px-5 py-3 text-xs font-semibold text-white hover:bg-blue-800 disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-600 cursor-pointer"
               >
                 <Send className="h-4 w-4" aria-hidden="true" />
-                Log In-App Delegation Ticket
+                {delegationChecklistGate.ready
+                  ? 'Log In-App Delegation Ticket'
+                  : `Check All 5 List Items First (${delegationChecklistGate.remainingCount} left)`}
               </button>
               <a
-                href={mailtoHref}
-                className="inline-flex items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-3 text-xs font-semibold text-slate-900 hover:bg-slate-50"
+                href={delegationChecklistGate.ready ? mailtoHref : '#contact-for-business'}
+                onClick={(e) => {
+                  if (!delegationChecklistGate.ready) {
+                    e.preventDefault();
+                    setError(
+                      `Read and check all 5 list items above before emailing delegation instructions (${delegationChecklistGate.remainingCount} left).`
+                    );
+                  }
+                }}
+                className={`inline-flex items-center justify-center gap-2 rounded-lg border px-4 py-3 text-xs font-semibold ${
+                  delegationChecklistGate.ready
+                    ? 'border-slate-300 bg-white text-slate-900 hover:bg-slate-50'
+                    : 'border-slate-200 bg-slate-100 text-slate-400 cursor-not-allowed'
+                }`}
               >
                 <Mail className="h-4 w-4 text-blue-900" aria-hidden="true" />
                 Compose in Email Client
               </a>
               <a
-                href={whatsappHref}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center justify-center gap-2 rounded-lg border border-emerald-700 bg-emerald-700 px-4 py-3 text-xs font-semibold text-white hover:bg-emerald-800"
+                href={delegationChecklistGate.ready ? whatsappHref : '#contact-for-business'}
+                target={delegationChecklistGate.ready ? '_blank' : undefined}
+                rel={delegationChecklistGate.ready ? 'noopener noreferrer' : undefined}
+                onClick={(e) => {
+                  if (!delegationChecklistGate.ready) {
+                    e.preventDefault();
+                    setError(
+                      `Read and check all 5 list items above before launching WhatsApp delegation (${delegationChecklistGate.remainingCount} left).`
+                    );
+                  }
+                }}
+                className={`inline-flex items-center justify-center gap-2 rounded-lg border px-4 py-3 text-xs font-semibold ${
+                  delegationChecklistGate.ready
+                    ? 'border-emerald-700 bg-emerald-700 text-white hover:bg-emerald-800'
+                    : 'border-slate-200 bg-slate-100 text-slate-400 cursor-not-allowed'
+                }`}
               >
                 <MessageCircle className="h-4 w-4" aria-hidden="true" />
                 WhatsApp Direct
@@ -448,6 +608,269 @@ export const DelegationContactView: React.FC<DelegationContactViewProps> = ({
             </div>
           </form>
         </div>
+      </div>
+
+      {/* CONTACT FOR BUSINESS: Sponsors, Advertisers, Cross-Promotion Firms, Agencies & Property Managers */}
+      <div
+        id="contact-for-business"
+        data-testid="contact-for-business-section"
+        className="scroll-mt-24 rounded-2xl border border-slate-200 bg-white p-6 sm:p-8 space-y-6"
+      >
+        <div className="flex flex-col justify-between gap-4 border-b border-slate-200 pb-5 md:flex-row md:items-center">
+          <div>
+            <p className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-blue-900">
+              <Briefcase className="h-3.5 w-3.5" aria-hidden="true" />
+              Contact for Business &amp; Revenue Partnerships
+            </p>
+            <h2 className="mt-1 font-display text-2xl font-bold text-slate-900">
+              Sponsors, Advertisers, Cross-Promotion Firms &amp; Property Managers
+            </h2>
+            <p className="mt-1 max-w-3xl text-xs leading-relaxed text-slate-600">
+              Partner directly with developer &amp; principal admin{' '}
+              <strong className="text-slate-900">Sarfaraz Qureshi</strong> to run curated ad links
+              on NivasDirect, propose B2B cross-promotion, sponsor regional compliance tools, or
+              onboard verified multi-unit institutional rental portfolios.
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2 shrink-0 text-xs">
+            <a
+              href="mailto:zsarfreelance@gmail.com?subject=%5BNivasDirect%20Business%5D%20Sponsorship%20%2F%20Ad%20Partnership"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3.5 py-2 font-semibold text-blue-900 hover:bg-blue-100"
+            >
+              <Mail className="h-3.5 w-3.5" aria-hidden="true" />
+              Email Business Desk
+            </a>
+            <a
+              href="https://wa.me/918108470961?text=Hello%20Sarfaraz%2C%20I%20would%20like%20to%20discuss%20a%20Business%20%2F%20Advertising%20partnership%20on%20NivasDirect."
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2 font-semibold text-emerald-900 hover:bg-emerald-100"
+            >
+              <MessageCircle className="h-3.5 w-3.5" aria-hidden="true" />
+              WhatsApp +91 8108470961
+            </a>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-4 text-xs">
+          <div className="rounded-lg border border-slate-200 bg-[#FAFBFC] p-3.5">
+            <p className="font-bold text-slate-900">1. Sponsors &amp; Advertisers</p>
+            <p className="mt-1 text-slate-600">
+              Direct sponsored cards across Browse, Stamp Duty Calculator, FAQ, Support &amp; Workspace.
+            </p>
+          </div>
+          <div className="rounded-lg border border-slate-200 bg-[#FAFBFC] p-3.5">
+            <p className="font-bold text-slate-900">2. Cross-Promotion Firms</p>
+            <p className="mt-1 text-slate-600">
+              Co-marketing for relocation packers, home broadband, furniture rental &amp; fintech insurance.
+            </p>
+          </div>
+          <div className="rounded-lg border border-slate-200 bg-[#FAFBFC] p-3.5">
+            <p className="font-bold text-slate-900">3. Legal &amp; Media Agencies</p>
+            <p className="mt-1 text-slate-600">
+              Compliance campaign placements, e-Stamp partnerships &amp; city micro-site campaigns.
+            </p>
+          </div>
+          <div className="rounded-lg border border-slate-200 bg-[#FAFBFC] p-3.5">
+            <p className="font-bold text-slate-900">4. Property Managers</p>
+            <p className="mt-1 text-slate-600">
+              Bulk Leave &amp; License drafting, PG hostel compliance &amp; direct portfolio onboarding (zero brokerage).
+            </p>
+          </div>
+        </div>
+
+        <form onSubmit={handleBusinessSubmit} className="space-y-4">
+          {bizSuccess && (
+            <div
+              data-testid="business-inquiry-success"
+              className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-xs text-emerald-950 space-y-1.5"
+            >
+              <div className="flex items-center gap-2 font-bold">
+                <CheckCircle2 className="h-4 w-4 text-emerald-700" aria-hidden="true" />
+                Business Inquiry Recorded ({bizSuccess.inquiryId})
+              </div>
+              <p>
+                Your partnership proposal has been routed to{' '}
+                <strong className="font-mono">{bizSuccess.targetEmail}</strong> and queued in the
+                Platform Admin Business Inbox.{' '}
+                <a href={bizSuccess.mailtoHref} className="font-semibold text-blue-900 underline">
+                  Also send via your email client
+                </a>
+                .
+              </p>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            <div>
+              <label htmlFor="biz-name" className="block text-xs font-medium text-slate-700">
+                Your Full Name
+              </label>
+              <input
+                id="biz-name"
+                type="text"
+                value={bizContactName}
+                onChange={(e) => setBizContactName(e.target.value)}
+                placeholder="e.g. Rohan Mehta"
+                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
+              />
+            </div>
+            <div>
+              <label htmlFor="biz-company" className="block text-xs font-medium text-slate-700">
+                Company / Agency / Brand Name
+              </label>
+              <input
+                id="biz-company"
+                type="text"
+                value={bizCompanyName}
+                onChange={(e) => setBizCompanyName(e.target.value)}
+                placeholder="e.g. SafeMove Relocations Pvt Ltd"
+                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
+              />
+            </div>
+            <div>
+              <label htmlFor="biz-category" className="block text-xs font-medium text-slate-700">
+                Partner Category
+              </label>
+              <select
+                id="biz-category"
+                value={bizCategory}
+                onChange={(e) => setBizCategory(e.target.value as BusinessPartnerCategory)}
+                className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+              >
+                {BUSINESS_CATEGORIES.map((cat) => (
+                  <option key={cat} value={cat}>
+                    {cat}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label htmlFor="biz-email" className="block text-xs font-medium text-slate-700">
+                Business Email
+              </label>
+              <input
+                id="biz-email"
+                type="email"
+                value={bizEmail}
+                onChange={(e) => setBizEmail(e.target.value)}
+                placeholder="partnerships@company.in"
+                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
+              />
+            </div>
+            <div>
+              <label htmlFor="biz-phone" className="block text-xs font-medium text-slate-700">
+                Phone / WhatsApp Number
+              </label>
+              <input
+                id="biz-phone"
+                type="tel"
+                value={bizPhone}
+                onChange={(e) => setBizPhone(e.target.value)}
+                placeholder="+91 98200 11223"
+                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
+              />
+            </div>
+            <div>
+              <label htmlFor="biz-placement" className="block text-xs font-medium text-slate-700">
+                Target Ad Placement / Portfolio Scope
+              </label>
+              <select
+                id="biz-placement"
+                value={bizPlacement}
+                onChange={(e) => setBizPlacement(e.target.value)}
+                className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+              >
+                <option value="Browse Hero & Banner">Browse Banner Slot</option>
+                <option value="Legal & Stamp Duty Calculator">Stamp Duty &amp; Legal Hub Slot</option>
+                <option value="FAQ & Reviews Section">FAQ &amp; Reviews Slot</option>
+                <option value="Support Developer Mission">Support Mission Slot</option>
+                <option value="Workspace Footer Slot">Authenticated Workspace Slot</option>
+                <option value="Multi-Slot Cross Promotion">Multi-Slot Cross Promotion</option>
+                <option value="Managed Property Portfolio">Managed Property Portfolio (Zero-Broker)</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+            <div>
+              <label htmlFor="biz-budget" className="block text-xs font-medium text-slate-700">
+                Campaign Budget or Portfolio Size (Optional)
+              </label>
+              <input
+                id="biz-budget"
+                type="text"
+                value={bizBudget}
+                onChange={(e) => setBizBudget(e.target.value)}
+                placeholder="e.g. ₹25,000/mo or 18 managed units"
+                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
+              />
+            </div>
+            <div className="sm:col-span-2">
+              <label htmlFor="biz-message" className="block text-xs font-medium text-slate-700">
+                Campaign Brief, Advertiser URL, or Partnership Details
+              </label>
+              <textarea
+                id="biz-message"
+                rows={3}
+                value={bizMessage}
+                onChange={(e) => setBizMessage(e.target.value)}
+                placeholder="Share your destination landing page, campaign goals, cross-promotion offer, or managed property schedule details..."
+                className="mt-1 w-full rounded-lg border border-slate-300 p-3 text-sm text-slate-900"
+              />
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-2">
+            <p className="text-xs font-bold text-slate-900">
+              Business &amp; Advertising Compliance List ({2 - businessChecklistGate.remainingCount}/2 checked)
+            </p>
+            <label className="flex items-start gap-2 text-xs text-slate-700 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={bizChecklistNoBroker}
+                onChange={(e) => setBizChecklistNoBroker(e.target.checked)}
+                className="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-900"
+              />
+              <span>
+                1. We confirm this inquiry does not involve residential/commercial brokerage pooling,
+                hidden commissions, or deceptive property listings.
+              </span>
+            </label>
+            <label className="flex items-start gap-2 text-xs text-slate-700 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={bizChecklistTerms}
+                onChange={(e) => setBizChecklistTerms(e.target.checked)}
+                className="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-900"
+              />
+              <span>
+                2. We agree to editorial approval and placement standards set solely by Developer
+                Sarfaraz Qureshi (zsarfreelance@gmail.com) under Indian law.
+              </span>
+            </label>
+          </div>
+
+          {bizError && (
+            <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-xs font-medium text-red-800">
+              {bizError}
+            </div>
+          )}
+
+          <button
+            type="submit"
+            disabled={bizSubmitting || !businessChecklistGate.ready}
+            data-testid="submit-business-inquiry-btn"
+            className="inline-flex items-center justify-center gap-2 rounded-lg bg-slate-900 px-6 py-3 text-xs font-semibold text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-600 cursor-pointer"
+          >
+            <Send className="h-3.5 w-3.5" aria-hidden="true" />
+            {bizSubmitting
+              ? 'Dispatching Business Inquiry...'
+              : businessChecklistGate.ready
+              ? 'Send Business / Sponsorship Inquiry'
+              : `Check Both Declarations to Submit (${businessChecklistGate.remainingCount} left)`}
+          </button>
+        </form>
       </div>
     </section>
   );

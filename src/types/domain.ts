@@ -119,7 +119,7 @@ export interface RegisteredAccount {
   displayName: string;
   email: string;
   phone: string;
-  role: 'owner' | 'tenant';
+  role: UserRole;
   isNRI: boolean;
   country: string;
   city: string;
@@ -128,6 +128,8 @@ export interface RegisteredAccount {
   antiBrokerAccepted: boolean;
   disclaimerAccepted: boolean;
   termsPrivacyRetentionAccepted?: boolean;
+  accountStatus?: 'active' | 'suspended';
+  verificationStatus?: 'unverified' | 'pending' | 'verified';
   createdAt: string;
 }
 
@@ -207,6 +209,18 @@ export interface Listing {
   features: string[];
   propertySchedule: PropertySchedule;
   createdAt: string;
+}
+
+export interface HeroSlide {
+  id: string;
+  imageUrl: string;
+  tag: string;
+  city: string;
+  title: string;
+  subtitle: string;
+  propertyCode: string;
+  natureFilter?: string;
+  premisesFilter?: string;
 }
 
 export interface ListingFilters {
@@ -443,6 +457,19 @@ export interface StampDutyInput {
   nonRefundableDepositInr: number;
 }
 
+export interface StampDutyEntity {
+  label: string;
+  value: string;
+  lawNote?: string;
+}
+
+export interface StampDutyStep {
+  step: number;
+  title: string;
+  detail: string;
+  amountInr?: number;
+}
+
 export interface StampDutyResult {
   state: IndianStampState;
   instrumentRequired: 'Leave & License (Compulsory e-Registration)' | 'Registered Lease (Sec. 17 Registration Act)' | 'Leave & License / Short-Term Rental Agreement';
@@ -454,6 +481,11 @@ export interface StampDutyResult {
   taxableBaseInr: number;
   formulaSummary: string;
   statuteReference: string;
+  effectiveAsOf: string;
+  competentPortal: string;
+  legalConsultationNote: string;
+  entitiesUsed: StampDutyEntity[];
+  calculationSteps: StampDutyStep[];
   advisoryNotes: string[];
 }
 
@@ -466,4 +498,83 @@ export interface AssistantSuggestedFilters {
   maxDepositInr?: number;
   nriOnly?: boolean;
   verifiedOnly?: boolean;
+}
+
+export type OfflineSyncEntityKind =
+  | 'listing'
+  | 'deal'
+  | 'message'
+  | 'document'
+  | 'request'
+  | 'payment'
+  | 'depositOp'
+  | 'form'
+  | 'report'
+  | 'review'
+  | 'adminAction'
+  | 'adConfig'
+  | 'businessInquiry';
+
+export interface OfflineSyncQueueItem {
+  id: string;
+  entityKind: OfflineSyncEntityKind;
+  operation: 'create' | 'update' | 'delete';
+  collectionPath: string;
+  docId: string;
+  payload: Record<string, unknown>;
+  label: string;
+  createdAt: string;
+  attempts: number;
+  lastError?: string;
+}
+
+export interface OfflineSyncStatus {
+  isOnline: boolean;
+  isSyncing: boolean;
+  pendingCount: number;
+  lastSyncedAt: string | null;
+  lastError: string | null;
+}
+
+export type AdPlacement =
+  | 'browse_banner'
+  | 'legal_calculator'
+  | 'faq_reviews'
+  | 'support_page'
+  | 'workspace_footer';
+
+export interface AdvertiserAd {
+  id: string;
+  advertiserName: string;
+  headline: string;
+  description: string;
+  targetUrl: string;
+  ctaLabel: string;
+  placement: AdPlacement;
+  imageUrl?: string;
+  active: boolean;
+  createdByEmail: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type BusinessPartnerCategory =
+  | 'Sponsor / Brand Partner'
+  | 'Advertiser / Ad Agency'
+  | 'Cross-Promotion Firm'
+  | 'Property Manager / Portfolio Operator'
+  | 'Real Estate / Legal Agency';
+
+export interface BusinessInquiry {
+  id: string;
+  contactName: string;
+  companyName: string;
+  email: string;
+  phone: string;
+  category: BusinessPartnerCategory;
+  targetSection: string;
+  budgetOrPortfolioNote: string;
+  message: string;
+  status: 'new' | 'reviewed' | 'responded';
+  createdAt: string;
 }

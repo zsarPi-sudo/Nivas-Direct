@@ -14,7 +14,7 @@ import type {
   Listing,
   ReportReason,
 } from '../types/domain';
-import { formatInr, validateAcceptanceChecklist } from '../utils/platformLogic';
+import { canProceedWithChecklist, formatInr, validateAcceptanceChecklist } from '../utils/platformLogic';
 
 interface ListingDetailDrawerProps {
   listing: Listing;
@@ -29,7 +29,11 @@ interface ListingDetailDrawerProps {
     delegationType: DelegationType;
     checklist: AcceptanceChecklistState;
   }) => void;
-  onSendInquiryMessage: (listing: Listing, body: string) => void;
+  onSendInquiryMessage: (
+    listing: Listing,
+    body: string,
+    checklist: AcceptanceChecklistState
+  ) => void;
   onReportListing: (listing: Listing, reason: ReportReason, notes: string) => void;
 }
 
@@ -68,6 +72,7 @@ export const ListingDetailDrawer: React.FC<ListingDetailDrawerProps> = ({
     indianLawCompliance: false,
     termsPrivacyRetentionAccepted: false,
   });
+  const [checklistReadConfirmed, setChecklistReadConfirmed] = useState(false);
   const [delegateError, setDelegateError] = useState<string | null>(null);
 
   // Direct Message state
@@ -80,6 +85,15 @@ export const ListingDetailDrawer: React.FC<ListingDetailDrawerProps> = ({
   const [reportNotes, setReportNotes] = useState('');
   const [reportError, setReportError] = useState<string | null>(null);
 
+  const checklistGate = canProceedWithChecklist([
+    checklist.noBrokerConfirmation,
+    checklist.noEscrowAcknowledgement,
+    checklist.adminDelegationScope,
+    checklist.indianLawCompliance,
+    Boolean(checklist.termsPrivacyRetentionAccepted),
+    checklistReadConfirmed,
+  ]);
+
   const handleDelegateSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!isAuthenticated) {
@@ -88,9 +102,9 @@ export const ListingDetailDrawer: React.FC<ListingDetailDrawerProps> = ({
       return;
     }
     const check = validateAcceptanceChecklist(checklist);
-    if (!check.acceptedAll) {
+    if (!check.acceptedAll || !checklistReadConfirmed) {
       setDelegateError(
-        `Please review and accept all 5 legal, non-escrow & data retention items (${check.missingCount} remaining).`
+        `Read and check every item in the list before proceeding (${checklistGate.remainingCount} remaining).`
       );
       return;
     }
@@ -111,12 +125,19 @@ export const ListingDetailDrawer: React.FC<ListingDetailDrawerProps> = ({
       onRequireAuth('register');
       return;
     }
+    const check = validateAcceptanceChecklist(checklist);
+    if (!check.acceptedAll || !checklistReadConfirmed) {
+      setInquiryError(
+        `Read and check all required zero-broker, non-escrow & policy items before messaging (${checklistGate.remainingCount} remaining).`
+      );
+      return;
+    }
     if (inquiryText.trim().length < 8) {
       setInquiryError('Please enter at least 8 characters to message the property owner directly.');
       return;
     }
     setInquiryError(null);
-    onSendInquiryMessage(listing, inquiryText.trim());
+    onSendInquiryMessage(listing, inquiryText.trim(), checklist);
     setInquiryText('');
     setInquirySent(true);
   };
@@ -377,10 +398,18 @@ export const ListingDetailDrawer: React.FC<ListingDetailDrawerProps> = ({
               </div>
 
               {/* Mandatory Disclaimer & Acceptance Checklist */}
-              <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-3">
-                <p className="text-xs font-bold text-slate-900">
-                  Mandatory Disclaimer &amp; Acceptance Checklist
-                </p>
+              <div
+                data-testid="delegate-mandatory-checklist"
+                className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-3"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs font-bold text-slate-900">
+                    Mandatory Disclaimer &amp; Acceptance List (Read &amp; Check All 6 Items)
+                  </p>
+                  <span className="font-mono text-[11px] font-semibold text-blue-900">
+                    {6 - checklistGate.remainingCount}/6 checked
+                  </span>
+                </div>
 
                 <label className="flex items-start gap-2.5 text-xs leading-relaxed text-slate-700 cursor-pointer">
                   <input
@@ -395,8 +424,9 @@ export const ListingDetailDrawer: React.FC<ListingDetailDrawerProps> = ({
                     className="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-900"
                   />
                   <span>
-                    I confirm I am acting directly as a tenant/guest or owner without any broker,
-                    sub-agent, or broker pooling arrangement.
+                    <strong>1. Zero-Broker Declaration:</strong> I confirm I am acting directly as a
+                    tenant/guest or owner without any broker, sub-agent, or broker pooling
+                    arrangement.
                   </span>
                 </label>
 
@@ -413,8 +443,9 @@ export const ListingDetailDrawer: React.FC<ListingDetailDrawerProps> = ({
                     className="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-900"
                   />
                   <span>
-                    I understand NivasDirect does NOT hold escrow or process rent/deposit funds;
-                    payment and deposit ledgers only track direct owner-tenant settlements.
+                    <strong>2. Non-Escrow Boundary:</strong> I understand NivasDirect does NOT hold
+                    escrow or process rent/deposit funds; payment and deposit ledgers only track
+                    direct owner-tenant settlements.
                   </span>
                 </label>
 
@@ -431,9 +462,10 @@ export const ListingDetailDrawer: React.FC<ListingDetailDrawerProps> = ({
                     className="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-900"
                   />
                   <span>
-                    I delegate physical agreement preparation, stamp duty execution, police
-                    verification, consents/NOCs, and termination handover to the Admin team, and waive
-                    adverse contractual claims against the Admin facilitator.
+                    <strong>3. Physical Execution Mandate:</strong> I delegate physical agreement
+                    preparation, stamp duty execution, police verification, consents/NOCs, and
+                    termination handover to the Admin team, and waive adverse contractual claims
+                    against the Admin facilitator.
                   </span>
                 </label>
 
@@ -450,8 +482,9 @@ export const ListingDetailDrawer: React.FC<ListingDetailDrawerProps> = ({
                     className="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-900"
                   />
                   <span>
-                    I accept applicable Indian laws (Registration Act Sec. 17, Indian Easements Act
-                    Sec. 52, BNS Sec. 223, and NRI Sec. 195 TDS where applicable).
+                    <strong>4. Statutory Compliance:</strong> I accept applicable Indian laws
+                    (Registration Act Sec. 17, Indian Easements Act Sec. 52, BNS Sec. 223, and NRI
+                    Sec. 195 TDS where applicable).
                   </span>
                 </label>
 
@@ -468,8 +501,22 @@ export const ListingDetailDrawer: React.FC<ListingDetailDrawerProps> = ({
                     className="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-900"
                   />
                   <span>
-                    I strictly accept the Terms &amp; Conditions, DPDP Privacy Policy, and User Data
-                    Retention Policy (180-day security logs &amp; 8-year deed archival).
+                    <strong>5. Terms, DPDP Privacy &amp; Retention:</strong> I strictly accept the
+                    Terms &amp; Conditions, DPDP Privacy Policy, and User Data Retention Policy
+                    (180-day security logs &amp; 8-year deed archival).
+                  </span>
+                </label>
+
+                <label className="flex items-start gap-2.5 rounded-lg border border-blue-200 bg-blue-50/70 p-2.5 text-xs font-medium leading-relaxed text-blue-950 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={checklistReadConfirmed}
+                    onChange={(e) => setChecklistReadConfirmed(e.target.checked)}
+                    className="mt-0.5 h-4 w-4 rounded border-blue-400 text-blue-900"
+                  />
+                  <span>
+                    <strong>6. Final Read Confirmation:</strong> I have read every clause above in
+                    full before proceeding to Admin Delegation.
                   </span>
                 </label>
               </div>
@@ -482,9 +529,13 @@ export const ListingDetailDrawer: React.FC<ListingDetailDrawerProps> = ({
 
               <button
                 type="submit"
-                className="w-full rounded-lg bg-blue-900 px-5 py-3 text-sm font-semibold text-white transition-colors hover:bg-blue-800 cursor-pointer"
+                data-testid="submit-delegation-btn"
+                disabled={!checklistGate.ready}
+                className="w-full rounded-lg bg-blue-900 px-5 py-3 text-sm font-semibold text-white transition-colors hover:bg-blue-800 disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-600 cursor-pointer"
               >
-                Submit Delegation to Admin Desk
+                {checklistGate.ready
+                  ? 'Submit Delegation to Admin Desk'
+                  : `Read & Check All List Items to Proceed (${checklistGate.remainingCount} left)`}
               </button>
             </form>
           )}
@@ -496,8 +547,8 @@ export const ListingDetailDrawer: React.FC<ListingDetailDrawerProps> = ({
                   Direct Message {listing.ownerName}
                 </h3>
                 <p className="mt-1 text-xs text-slate-600">
-                  Communicate directly with the property owner without intermediaries. Messages are
-                  logged inside your Workspace thread.
+                  Communicate directly with the property owner without intermediaries. Messages open a
+                  secured Workspace thread after reading &amp; checking the required compliance list.
                 </p>
               </div>
 
@@ -522,6 +573,90 @@ export const ListingDetailDrawer: React.FC<ListingDetailDrawerProps> = ({
                 />
               </div>
 
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-2">
+                <div className="flex items-center justify-between">
+                  <p className="text-xs font-bold text-slate-900">
+                    Direct Contact Checklist ({6 - checklistGate.remainingCount}/6 checked)
+                  </p>
+                  {!checklistGate.ready && (
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('delegate')}
+                      className="text-[11px] font-semibold text-blue-900 underline cursor-pointer"
+                    >
+                      Open full 6-item list
+                    </button>
+                  )}
+                </div>
+                <label className="flex items-start gap-2 text-xs text-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={checklist.noBrokerConfirmation}
+                    onChange={(e) =>
+                      setChecklist((prev) => ({ ...prev, noBrokerConfirmation: e.target.checked }))
+                    }
+                    className="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-900"
+                  />
+                  <span>1. Direct client only (no broker or sub-agent).</span>
+                </label>
+                <label className="flex items-start gap-2 text-xs text-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={checklist.noEscrowAcknowledgement}
+                    onChange={(e) =>
+                      setChecklist((prev) => ({ ...prev, noEscrowAcknowledgement: e.target.checked }))
+                    }
+                    className="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-900"
+                  />
+                  <span>2. Zero platform escrow; all payments occur directly with owner.</span>
+                </label>
+                <label className="flex items-start gap-2 text-xs text-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={checklist.adminDelegationScope}
+                    onChange={(e) =>
+                      setChecklist((prev) => ({ ...prev, adminDelegationScope: e.target.checked }))
+                    }
+                    className="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-900"
+                  />
+                  <span>3. Admin executes formal Leave &amp; License &amp; Police KYC when finalized.</span>
+                </label>
+                <label className="flex items-start gap-2 text-xs text-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={checklist.indianLawCompliance}
+                    onChange={(e) =>
+                      setChecklist((prev) => ({ ...prev, indianLawCompliance: e.target.checked }))
+                    }
+                    className="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-900"
+                  />
+                  <span>4. Accepted Indian tenancy laws (Registration Act, Easements Act, BNS 223).</span>
+                </label>
+                <label className="flex items-start gap-2 text-xs text-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(checklist.termsPrivacyRetentionAccepted)}
+                    onChange={(e) =>
+                      setChecklist((prev) => ({
+                        ...prev,
+                        termsPrivacyRetentionAccepted: e.target.checked,
+                      }))
+                    }
+                    className="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-900"
+                  />
+                  <span>5. Accepted Terms, DPDP Privacy &amp; Data Retention policies.</span>
+                </label>
+                <label className="flex items-start gap-2 text-xs font-medium text-blue-950 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={checklistReadConfirmed}
+                    onChange={(e) => setChecklistReadConfirmed(e.target.checked)}
+                    className="mt-0.5 h-4 w-4 rounded border-blue-400 text-blue-900"
+                  />
+                  <span>6. I have read and verified all 5 items above.</span>
+                </label>
+              </div>
+
               {inquiryError && (
                 <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-xs font-medium text-red-800">
                   {inquiryError}
@@ -530,9 +665,13 @@ export const ListingDetailDrawer: React.FC<ListingDetailDrawerProps> = ({
 
               <button
                 type="submit"
-                className="w-full rounded-lg bg-slate-900 px-5 py-3 text-sm font-semibold text-white hover:bg-slate-800 cursor-pointer"
+                data-testid="submit-direct-message-btn"
+                disabled={!checklistGate.ready}
+                className="w-full rounded-lg bg-slate-900 px-5 py-3 text-sm font-semibold text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-600 cursor-pointer"
               >
-                Send Direct Message
+                {checklistGate.ready
+                  ? 'Send Direct Message'
+                  : `Read & Check All List Items to Message (${checklistGate.remainingCount} left)`}
               </button>
             </form>
           )}

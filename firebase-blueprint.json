@@ -44,6 +44,7 @@
         "role": { "type": "string", "enum": ["owner", "tenant"] },
         "isNRI": { "type": "boolean" },
         "verificationStatus": { "type": "string", "enum": ["unverified", "pending", "verified"] },
+        "accountStatus": { "type": "string", "enum": ["active", "suspended"] },
         "antiBrokerAccepted": { "type": "boolean" },
         "disclaimerAccepted": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },
@@ -291,6 +292,45 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "authorId", "authorName", "authorCapacity", "city", "propertyType", "rating", "headline", "comment", "createdAt"]
+    },
+    "AdvertiserAd": {
+      "title": "AdvertiserAd",
+      "description": "Developer-managed sponsored link & promotional card placed across app sections.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "advertiserName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "headline": { "type": "string", "minLength": 4, "maxLength": 120 },
+        "description": { "type": "string", "minLength": 8, "maxLength": 260 },
+        "targetUrl": { "type": "string", "maxLength": 500 },
+        "ctaLabel": { "type": "string", "minLength": 2, "maxLength": 32 },
+        "placement": { "type": "string", "enum": ["browse_banner", "legal_calculator", "faq_reviews", "support_page", "workspace_footer"] },
+        "imageUrl": { "type": "string", "maxLength": 500 },
+        "active": { "type": "boolean" },
+        "createdByEmail": { "type": "string", "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "advertiserName", "headline", "description", "targetUrl", "ctaLabel", "placement", "active", "createdByEmail", "createdAt", "updatedAt"]
+    },
+    "BusinessInquiry": {
+      "title": "BusinessInquiry",
+      "description": "Sponsor, advertiser, cross-promotion firm, agency, or property manager business partnership inquiry.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "contactName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "companyName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "email": { "type": "string", "maxLength": 160 },
+        "phone": { "type": "string", "maxLength": 32 },
+        "category": { "type": "string", "enum": ["Sponsor / Brand Partner", "Advertiser / Ad Agency", "Cross-Promotion Firm", "Property Manager / Portfolio Operator", "Real Estate / Legal Agency"] },
+        "targetSection": { "type": "string", "maxLength": 80 },
+        "budgetOrPortfolioNote": { "type": "string", "maxLength": 160 },
+        "message": { "type": "string", "minLength": 10, "maxLength": 1200 },
+        "status": { "type": "string", "enum": ["new", "reviewed", "responded"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "contactName", "companyName", "email", "phone", "category", "targetSection", "message", "status", "createdAt"]
     }
   },
   "firestore": {
@@ -353,6 +393,14 @@
     "/reviews/{reviewId}": {
       "schema": { "$ref": "#/entities/FeedbackReview" },
       "description": "Verified client feedback and reviews."
+    },
+    "/ads/{adId}": {
+      "schema": { "$ref": "#/entities/AdvertiserAd" },
+      "description": "Developer-managed sponsored advertiser links rendered across app placements."
+    },
+    "/businessInquiries/{inquiryId}": {
+      "schema": { "$ref": "#/entities/BusinessInquiry" },
+      "description": "Sponsorship, advertising, cross-promotion, and property manager partnership inquiries."
     }
   }
 }

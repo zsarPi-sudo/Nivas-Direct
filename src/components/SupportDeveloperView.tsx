@@ -9,8 +9,9 @@ import {
   MessageCircle,
   ShieldCheck,
 } from 'lucide-react';
-import type { AppLanguage, UserRole } from '../types/domain';
+import type { AdvertiserAd, AppLanguage, UserRole } from '../types/domain';
 import { t } from '../utils/i18n';
+import { SponsoredAdSlot } from './SponsoredAdSlot';
 
 export const RAZORPAY_SUPPORT_URL = 'https://razorpay.me/@zsar';
 export const RAZORPAY_DISPLAY_HANDLE = 'razorpay.me/@zsar';
@@ -104,14 +105,18 @@ export const SupportDeveloperCard: React.FC<SupportDeveloperCardProps> = ({
 
 interface SupportDeveloperViewProps {
   language: AppLanguage;
+  ads?: AdvertiserAd[];
   onNavigateToDelegation: () => void;
   onNavigateToBrowse: () => void;
+  onOpenBusinessContact?: () => void;
 }
 
 export const SupportDeveloperView: React.FC<SupportDeveloperViewProps> = ({
   language,
+  ads = [],
   onNavigateToDelegation,
   onNavigateToBrowse,
+  onOpenBusinessContact,
 }) => {
   return (
     <section className="mx-auto max-w-5xl px-4 py-10 sm:px-6 lg:px-8 space-y-8">
@@ -235,6 +240,15 @@ export const SupportDeveloperView: React.FC<SupportDeveloperViewProps> = ({
           >
             Open Team &amp; Delegation Desk
           </button>
+          {onOpenBusinessContact && (
+            <button
+              type="button"
+              onClick={onOpenBusinessContact}
+              className="rounded-lg border border-blue-200 bg-blue-50 px-4 py-2.5 text-xs font-semibold text-blue-900 hover:bg-blue-100 cursor-pointer"
+            >
+              Contact for Business &amp; Sponsorships
+            </button>
+          )}
           <button
             type="button"
             onClick={onNavigateToBrowse}
@@ -244,6 +258,12 @@ export const SupportDeveloperView: React.FC<SupportDeveloperViewProps> = ({
           </button>
         </div>
       </div>
+
+      <SponsoredAdSlot
+        ads={ads}
+        placement="support_page"
+        onOpenBusinessContact={onOpenBusinessContact}
+      />
     </section>
   );
 };

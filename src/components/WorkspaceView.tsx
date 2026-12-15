@@ -2,28 +2,37 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   Banknote,
   Bell,
+  Briefcase,
   CheckCircle2,
   ClipboardCheck,
   ClipboardList,
   Download,
+  ExternalLink,
   FileText,
   FolderLock,
   LayoutDashboard,
   Lock,
   MapPin,
+  Megaphone,
   MessageSquare,
   Plus,
+  RefreshCw,
   Send,
   ShieldAlert,
   ShieldCheck,
   Trash2,
   UserCheck,
+  Users,
+  WifiOff,
   XCircle,
 } from 'lucide-react';
 import type {
+  AdPlacement,
   AdminRegistrationRequest,
+  AdvertiserAd,
   AlertChannel,
   AppLanguage,
+  BusinessInquiry,
   Deal,
   DealDocument,
   DealMessage,
@@ -32,12 +41,15 @@ import type {
   DepositOperation,
   DepositOperationType,
   DocumentType,
+  FeedbackReview,
   HistoryRecord,
   Listing,
   ListingReport,
+  OfflineSyncStatus,
   PaymentEntry,
   PoliceVerificationStatus,
   PropertyFormSubmission,
+  RegisteredAccount,
   ReminderAlert,
   RequestCategory,
   UserRole,
@@ -50,8 +62,11 @@ import {
   computeUpcomingReminders,
   DEAL_STATUS_LABELS,
   formatInr,
+  isDeveloperEmail,
+  validateAdvertiserAdInput,
 } from '../utils/platformLogic';
 import { PWAInstallButton } from './PWAInstallButton';
+import { SponsoredAdSlot } from './SponsoredAdSlot';
 import { SupportDeveloperCard } from './SupportDeveloperView';
 
 export type WorkspaceTab =
@@ -81,7 +96,10 @@ interface WorkspaceViewProps {
   onOpenRegister: (mode?: 'register' | 'signin') => void;
   onOpenTeamDesk: () => void;
   onOpenBrowse: () => void;
+  onOpenBusinessContact?: () => void;
   onExportData: (format: 'json' | 'csv') => void;
+  syncStatus?: OfflineSyncStatus;
+  onTriggerManualSync?: () => void;
   listings: Listing[];
   deals: Deal[];
   messages: DealMessage[];
@@ -91,6 +109,10 @@ interface WorkspaceViewProps {
   depositOps: DepositOperation[];
   formSubmissions: PropertyFormSubmission[];
   adminRequests: AdminRegistrationRequest[];
+  managedUsers?: RegisteredAccount[];
+  businessInquiries?: BusinessInquiry[];
+  reviews?: FeedbackReview[];
+  ads?: AdvertiserAd[];
   reports: ListingReport[];
   reminders: ReminderAlert[];
   historyRecords: HistoryRecord[];
@@ -114,6 +136,28 @@ interface WorkspaceViewProps {
     nextStatus: PropertyFormSubmission['status']
   ) => void;
   onReviewAdminRequest: (reqId: string, decision: 'approved' | 'rejected') => void;
+  onManageUser?: (
+    userKey: string,
+    patch: {
+      verificationStatus?: 'verified' | 'pending' | 'unverified';
+      accountStatus?: 'active' | 'suspended';
+      role?: 'owner' | 'tenant';
+      isNRI?: boolean;
+    }
+  ) => Promise<void> | void;
+  onDeleteUser?: (userKey: string) => Promise<void> | void;
+  onAdminSetListingStatus?: (listingId: string, status: Listing['status']) => void;
+  onAdminDeleteListing?: (listingId: string) => void;
+  onAdminDeleteReview?: (reviewId: string) => void;
+  onUpdateBusinessInquiryStatus?: (
+    inquiryId: string,
+    status: BusinessInquiry['status']
+  ) => Promise<void> | void;
+  onCreateAd?: (
+    payload: Omit<AdvertiserAd, 'id' | 'createdByEmail' | 'createdAt' | 'updatedAt'>
+  ) => Promise<{ ok: boolean; error?: string } | void>;
+  onToggleAd?: (adId: string, active: boolean) => Promise<void> | void;
+  onDeleteAd?: (adId: string) => Promise<void> | void;
   onCreateRequest: (payload: {
     dealId: string;
     category: RequestCategory;
@@ -172,7 +216,10 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
   onOpenRegister,
   onOpenTeamDesk,
   onOpenBrowse,
+  onOpenBusinessContact,
   onExportData,
+  syncStatus,
+  onTriggerManualSync,
   listings,
   deals,
   messages,
@@ -182,6 +229,10 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
   depositOps,
   formSubmissions,
   adminRequests,
+  managedUsers = [],
+  businessInquiries = [],
+  reviews = [],
+  ads = [],
   reports,
   reminders,
   historyRecords,
@@ -197,6 +248,15 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
   onSubmitPropertyForm,
   onUpdateFormStatus,
   onReviewAdminRequest,
+  onManageUser,
+  onDeleteUser,
+  onAdminSetListingStatus,
+  onAdminDeleteListing,
+  onAdminDeleteReview,
+  onUpdateBusinessInquiryStatus,
+  onCreateAd,
+  onToggleAd,
+  onDeleteAd,
   onCreateRequest,
   onUpdateRequestStatus,
   onAdvanceDealStatus,
@@ -284,6 +344,34 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
   );
   const [alertFeedback, setAlertFeedback] = useState<string | null>(null);
   const [alertChannel, setAlertChannel] = useState<AlertChannel>('email');
+
+  // Admin All-Users filter state
+  const [userSearch, setUserSearch] = useState('');
+  const [userRoleFilter, setUserRoleFilter] = useState<'all' | 'tenant' | 'owner' | 'admin'>('all');
+
+  // Developer-Only Ad Link Monetization Manager state (zsarfreelance@gmail.com only)
+  const isDeveloper = isDeveloperEmail(currentUserEmail, bootstrapAdminEmail);
+  const [adBrand, setAdBrand] = useState('');
+  const [adHeadline, setAdHeadline] = useState('');
+  const [adDesc, setAdDesc] = useState('');
+  const [adTargetUrl, setAdTargetUrl] = useState('');
+  const [adImageUrl, setAdImageUrl] = useState('');
+  const [adCtaLabel, setAdCtaLabel] = useState('Explore Offer');
+  const [adPlacement, setAdPlacement] = useState<AdPlacement>('browse_banner');
+  const [adError, setAdError] = useState<string | null>(null);
+  const [adSubmitting, setAdSubmitting] = useState(false);
+
+  const filteredManagedUsers = useMemo(() => {
+    const q = userSearch.trim().toLowerCase();
+    return managedUsers.filter((u) => {
+      if (userRoleFilter !== 'all' && u.role !== userRoleFilter) return false;
+      if (q) {
+        const hay = `${u.displayName} ${u.email} ${u.phone} ${u.city} ${u.kycRef}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [managedUsers, userSearch, userRoleFilter]);
 
   const dealMessages = useMemo(
     () => (activeDeal ? messages.filter((m) => m.dealId === activeDeal.id) : []),
@@ -530,6 +618,51 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
 
       {/* Embedded Support the Developer Section in Tenant, Owner & Admin Views */}
       <SupportDeveloperCard roleContext={activeRole} onOpenTeamDesk={onOpenTeamDesk} />
+
+      {/* Offline Persistence & Cloud Sync Bar (Actionable control for offline workspace edits) */}
+      {syncStatus && (
+        <div
+          data-testid="workspace-sync-bar"
+          className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-3 text-xs ${
+            !syncStatus.isOnline || syncStatus.pendingCount > 0
+              ? 'border-amber-200 bg-amber-50 text-amber-950'
+              : 'border-slate-200 bg-white text-slate-700'
+          }`}
+        >
+          <div className="flex items-center gap-2">
+            {!syncStatus.isOnline ? (
+              <WifiOff className="h-4 w-4 text-amber-700" aria-hidden="true" />
+            ) : (
+              <RefreshCw
+                className={`h-4 w-4 text-blue-900 ${syncStatus.isSyncing ? 'animate-spin' : ''}`}
+                aria-hidden="true"
+              />
+            )}
+            <span>
+              {!syncStatus.isOnline
+                ? `Offline Vault Active: Your edits remain saved locally (${syncStatus.pendingCount} pending sync).`
+                : syncStatus.pendingCount > 0
+                ? `${syncStatus.pendingCount} offline workspace change(s) ready to sync.`
+                : `Workspace Cached Offline & Synced${
+                    syncStatus.lastSyncedAt
+                      ? ` · Last synced ${syncStatus.lastSyncedAt.slice(11, 19)} UTC`
+                      : ''
+                  }`}
+            </span>
+          </div>
+          {onTriggerManualSync && (
+            <button
+              type="button"
+              data-testid="workspace-manual-sync-btn"
+              disabled={!syncStatus.isOnline || syncStatus.isSyncing}
+              onClick={onTriggerManualSync}
+              className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-900 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
+            >
+              {syncStatus.isSyncing ? 'Syncing...' : 'Sync Offline Data'}
+            </button>
+          )}
+        </div>
+      )}
 
       {/* SECURED ROLE / ADMIN GATE */}
       {!roleAccess.allowed ? (
@@ -2085,10 +2218,10 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
                   )}
                 </div>
 
-                {/* Queue 4: Owner Verification & Listing Inventory */}
+                {/* Queue 4: Owner Verification, Listing Inventory & App Data Control */}
                 <div className="rounded-xl border border-slate-200 bg-white p-6">
                   <h2 className="font-display text-lg font-bold text-slate-900">
-                    Owner Identity &amp; Property Schedule Verification Registry
+                    Owner Identity, Listing Status &amp; Property Schedule Registry
                   </h2>
                   <div className="mt-4 divide-y divide-slate-200">
                     {listings.map((lst) => (
@@ -2103,36 +2236,572 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
                           </p>
                           <p className="text-xs text-slate-600">
                             {lst.ownerName} · {lst.city} · {lst.propertySchedule.surveyOrCtsNumber} ·
-                            Status: {lst.status}
+                            Status: <strong className="uppercase">{lst.status}</strong>
                           </p>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => onToggleVerifyListingOwner(lst.id)}
-                          className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold cursor-pointer ${
-                            lst.ownerVerified
-                              ? 'border border-emerald-300 bg-emerald-50 text-emerald-900'
-                              : 'bg-blue-900 text-white hover:bg-blue-800'
-                          }`}
-                        >
-                          {lst.ownerVerified ? (
-                            <>
-                              <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
-                              Verified Direct Owner
-                            </>
-                          ) : (
-                            <>
-                              <UserCheck className="h-3.5 w-3.5" aria-hidden="true" />
-                              Approve Owner KYC
-                            </>
+                        <div className="flex flex-wrap items-center gap-2 shrink-0">
+                          {onAdminSetListingStatus && (
+                            <select
+                              aria-label={`Set status for ${lst.title}`}
+                              value={lst.status}
+                              onChange={(e) =>
+                                onAdminSetListingStatus(
+                                  lst.id,
+                                  e.target.value as Listing['status']
+                                )
+                              }
+                              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800"
+                            >
+                              <option value="active">Active</option>
+                              <option value="under_review">Under Review</option>
+                              <option value="removed_broker">Removed (Broker/Fraud)</option>
+                            </select>
                           )}
-                        </button>
+                          <button
+                            type="button"
+                            onClick={() => onToggleVerifyListingOwner(lst.id)}
+                            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold cursor-pointer ${
+                              lst.ownerVerified
+                                ? 'border border-emerald-300 bg-emerald-50 text-emerald-900'
+                                : 'bg-blue-900 text-white hover:bg-blue-800'
+                            }`}
+                          >
+                            {lst.ownerVerified ? (
+                              <>
+                                <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                                Verified Owner
+                              </>
+                            ) : (
+                              <>
+                                <UserCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                                Approve KYC
+                              </>
+                            )}
+                          </button>
+                          {onAdminDeleteListing && (
+                            <button
+                              type="button"
+                              onClick={() => onAdminDeleteListing(lst.id)}
+                              aria-label={`Delete listing ${lst.title}`}
+                              className="inline-flex items-center gap-1 rounded-lg border border-red-200 px-2.5 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50 cursor-pointer"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                              Delete
+                            </button>
+                          )}
+                        </div>
                       </div>
                     ))}
                   </div>
                 </div>
+
+                {/* Queue 5: All-Users Management Console */}
+                <div
+                  data-testid="admin-user-management"
+                  className="rounded-xl border border-slate-200 bg-white p-6 space-y-4"
+                >
+                  <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <Users className="h-4 w-4 text-blue-900" aria-hidden="true" />
+                        <h2 className="font-display text-lg font-bold text-slate-900">
+                          All-Users &amp; Account Governance ({managedUsers.length})
+                        </h2>
+                      </div>
+                      <p className="mt-0.5 text-xs text-slate-600">
+                        Manage registered Tenants, PG Guests, Owners, NRI Landlords, and verification
+                        states across the platform.
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap gap-2">
+                      <input
+                        type="search"
+                        aria-label="Search registered users"
+                        value={userSearch}
+                        onChange={(e) => setUserSearch(e.target.value)}
+                        placeholder="Search name, email, KYC..."
+                        className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs text-slate-900"
+                      />
+                      <select
+                        aria-label="Filter users by role"
+                        value={userRoleFilter}
+                        onChange={(e) =>
+                          setUserRoleFilter(e.target.value as typeof userRoleFilter)
+                        }
+                        className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
+                      >
+                        <option value="all">All Roles</option>
+                        <option value="tenant">Tenants / PG</option>
+                        <option value="owner">Owners / NRI</option>
+                        <option value="admin">Admins</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="divide-y divide-slate-200">
+                    {filteredManagedUsers.length === 0 ? (
+                      <p className="py-4 text-xs text-slate-500">
+                        No registered user profiles match your filter.
+                      </p>
+                    ) : (
+                      filteredManagedUsers.map((usr) => {
+                        const isSelfOrBootstrap =
+                          usr.email.toLowerCase() === bootstrapAdminEmail.toLowerCase() ||
+                          usr.email.toLowerCase() === currentUserEmail.toLowerCase();
+                        const userKey = usr.authUid || usr.id || usr.email;
+                        const isSuspended = usr.accountStatus === 'suspended';
+                        const isVerified = usr.verificationStatus === 'verified';
+
+                        return (
+                          <div
+                            key={userKey}
+                            className="flex flex-col justify-between gap-3 py-3.5 lg:flex-row lg:items-center"
+                          >
+                            <div>
+                              <p className="text-sm font-bold text-slate-900">
+                                {usr.displayName}{' '}
+                                <span className="font-mono text-xs font-normal text-slate-500">
+                                  ({usr.email})
+                                </span>
+                              </p>
+                              <p className="mt-0.5 text-xs text-slate-600">
+                                Role: <strong className="uppercase">{usr.role}</strong>
+                                {usr.isNRI ? ' · NRI' : ''} · {usr.city}, {usr.country} · Phone:{' '}
+                                <span className="font-mono">{usr.phone}</span> · Ref:{' '}
+                                <span className="font-mono">{usr.kycRef}</span> · Status:{' '}
+                                <strong
+                                  className={isSuspended ? 'text-red-700' : 'text-emerald-800'}
+                                >
+                                  {isSuspended ? 'SUSPENDED' : 'ACTIVE'}
+                                </strong>{' '}
+                                · KYC: <strong>{usr.verificationStatus || 'pending'}</strong>
+                              </p>
+                            </div>
+
+                            {onManageUser && !isSelfOrBootstrap && (
+                              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    onManageUser(userKey, {
+                                      verificationStatus: isVerified ? 'pending' : 'verified',
+                                    })
+                                  }
+                                  className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold cursor-pointer ${
+                                    isVerified
+                                      ? 'border border-emerald-300 bg-emerald-50 text-emerald-900'
+                                      : 'bg-blue-900 text-white hover:bg-blue-800'
+                                  }`}
+                                >
+                                  {isVerified ? 'KYC Verified' : 'Verify KYC'}
+                                </button>
+
+                                {usr.role !== 'admin' && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      onManageUser(userKey, {
+                                        role: usr.role === 'owner' ? 'tenant' : 'owner',
+                                      })
+                                    }
+                                    className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 cursor-pointer"
+                                  >
+                                    Set {usr.role === 'owner' ? 'Tenant' : 'Owner'}
+                                  </button>
+                                )}
+
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    onManageUser(userKey, { isNRI: !usr.isNRI })
+                                  }
+                                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 cursor-pointer"
+                                >
+                                  {usr.isNRI ? 'Unmark NRI' : 'Mark NRI'}
+                                </button>
+
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    onManageUser(userKey, {
+                                      accountStatus: isSuspended ? 'active' : 'suspended',
+                                    })
+                                  }
+                                  className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold cursor-pointer ${
+                                    isSuspended
+                                      ? 'bg-emerald-700 text-white hover:bg-emerald-800'
+                                      : 'border border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100'
+                                  }`}
+                                >
+                                  {isSuspended ? 'Reactivate' : 'Suspend'}
+                                </button>
+
+                                {onDeleteUser && usr.role !== 'admin' && (
+                                  <button
+                                    type="button"
+                                    onClick={() => onDeleteUser(userKey)}
+                                    className="rounded-lg border border-red-200 px-2.5 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50 cursor-pointer"
+                                  >
+                                    Remove
+                                  </button>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
+
+                {/* Queue 6: Business, Sponsorship & Reviews App Data Management */}
+                <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+                  <div className="rounded-xl border border-slate-200 bg-white p-6 space-y-3">
+                    <div className="flex items-center gap-2">
+                      <Briefcase className="h-4 w-4 text-blue-900" aria-hidden="true" />
+                      <h2 className="font-display text-base font-bold text-slate-900">
+                        Business &amp; Advertiser Inquiries ({businessInquiries.length})
+                      </h2>
+                    </div>
+                    {businessInquiries.length === 0 ? (
+                      <p className="text-xs text-slate-500">
+                        No business or sponsorship inquiries submitted yet.
+                      </p>
+                    ) : (
+                      <div className="divide-y divide-slate-200">
+                        {businessInquiries.map((inq) => (
+                          <div key={inq.id} className="py-3 space-y-1.5 text-xs">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="font-bold text-slate-900">
+                                {inq.companyName} · {inq.category}
+                              </span>
+                              {onUpdateBusinessInquiryStatus && (
+                                <select
+                                  aria-label={`Status for business inquiry from ${inq.companyName}`}
+                                  value={inq.status}
+                                  onChange={(e) =>
+                                    onUpdateBusinessInquiryStatus(
+                                      inq.id,
+                                      e.target.value as BusinessInquiry['status']
+                                    )
+                                  }
+                                  className="rounded-md border border-slate-300 bg-white px-2 py-1 text-[11px] font-semibold"
+                                >
+                                  <option value="new">New</option>
+                                  <option value="reviewed">Reviewed</option>
+                                  <option value="responded">Responded</option>
+                                </select>
+                              )}
+                            </div>
+                            <p className="text-slate-600">
+                              {inq.contactName} ({inq.email} · {inq.phone}) · Scope:{' '}
+                              <strong>{inq.targetSection}</strong>
+                            </p>
+                            <p className="text-slate-700">{inq.message}</p>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="rounded-xl border border-slate-200 bg-white p-6 space-y-3">
+                    <h2 className="font-display text-base font-bold text-slate-900">
+                      Published Client Reviews Moderation ({reviews.length})
+                    </h2>
+                    <div className="divide-y divide-slate-200 max-h-72 overflow-y-auto">
+                      {reviews.map((rev) => (
+                        <div
+                          key={rev.id}
+                          className="py-3 flex items-start justify-between gap-3 text-xs"
+                        >
+                          <div>
+                            <p className="font-bold text-slate-900">
+                              {rev.headline} ({rev.rating}★)
+                            </p>
+                            <p className="text-slate-600">
+                              {rev.authorName} · {rev.city} · {rev.propertyType}
+                            </p>
+                          </div>
+                          {onAdminDeleteReview && (
+                            <button
+                              type="button"
+                              onClick={() => onAdminDeleteReview(rev.id)}
+                              className="rounded-md border border-red-200 px-2 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-50 shrink-0 cursor-pointer"
+                            >
+                              Remove
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Queue 7: DEVELOPER-ONLY AD LINK MONETIZATION MANAGER (zsarfreelance@gmail.com strictly) */}
+                {isDeveloper && (
+                  <div
+                    data-testid="developer-ad-manager"
+                    className="rounded-2xl border border-blue-200 bg-blue-50/40 p-6 space-y-5"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-3 border-b border-blue-200 pb-4">
+                      <div>
+                        <p className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-blue-900">
+                          <Megaphone className="h-4 w-4" aria-hidden="true" />
+                          Developer-Only Revenue &amp; Advertiser Link Console
+                        </p>
+                        <h2 className="mt-1 font-display text-lg font-bold text-slate-900">
+                          Paste Advertiser Links &amp; Manage Sponsored Placements
+                        </h2>
+                        <p className="mt-0.5 text-xs text-slate-600">
+                          Strictly visible only to Principal Developer{' '}
+                          <strong className="font-mono">{bootstrapAdminEmail}</strong>. Active ads
+                          render cleanly across selected sections without disrupting property search.
+                        </p>
+                      </div>
+                      <span className="font-mono text-xs font-semibold text-blue-900">
+                        {ads.filter((a) => a.active).length} Active / {ads.length} Total
+                      </span>
+                    </div>
+
+                    {onCreateAd && (
+                      <form
+                        onSubmit={async (e) => {
+                          e.preventDefault();
+                          const check = validateAdvertiserAdInput({
+                            advertiserName: adBrand,
+                            headline: adHeadline,
+                            description: adDesc,
+                            targetUrl: adTargetUrl,
+                            ctaLabel: adCtaLabel,
+                            placement: adPlacement,
+                            imageUrl: adImageUrl,
+                          });
+                          if (!check.valid) {
+                            setAdError(check.error || 'Verify all advertiser fields.');
+                            return;
+                          }
+                          setAdError(null);
+                          setAdSubmitting(true);
+                          try {
+                            const res = await onCreateAd({
+                              advertiserName: adBrand.trim(),
+                              headline: adHeadline.trim(),
+                              description: adDesc.trim(),
+                              targetUrl: adTargetUrl.trim(),
+                              ctaLabel: adCtaLabel.trim() || 'Explore Offer',
+                              placement: adPlacement,
+                              imageUrl: adImageUrl.trim() || undefined,
+                              active: true,
+                            });
+                            if (res && !res.ok) {
+                              setAdError(res.error || 'Could not publish advertiser link.');
+                              return;
+                            }
+                            setAdBrand('');
+                            setAdHeadline('');
+                            setAdDesc('');
+                            setAdTargetUrl('');
+                            setAdImageUrl('');
+                          } finally {
+                            setAdSubmitting(false);
+                          }
+                        }}
+                        className="rounded-xl border border-slate-200 bg-white p-5 space-y-4"
+                      >
+                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                          <div>
+                            <label htmlFor="ad-brand" className="block text-xs font-medium text-slate-700">
+                              Sponsor / Advertiser Name
+                            </label>
+                            <input
+                              id="ad-brand"
+                              type="text"
+                              value={adBrand}
+                              onChange={(e) => setAdBrand(e.target.value)}
+                              placeholder="e.g. UrbanShift Packers & Movers"
+                              className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs text-slate-900"
+                            />
+                          </div>
+                          <div>
+                            <label htmlFor="ad-placement" className="block text-xs font-medium text-slate-700">
+                              App Section Placement
+                            </label>
+                            <select
+                              id="ad-placement"
+                              value={adPlacement}
+                              onChange={(e) => setAdPlacement(e.target.value as AdPlacement)}
+                              className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900"
+                            >
+                              <option value="browse_banner">Browse Properties Banner</option>
+                              <option value="legal_calculator">Legal &amp; Stamp Duty Calculator</option>
+                              <option value="faq_reviews">FAQ &amp; Reviews Section</option>
+                              <option value="support_page">Support Developer Mission</option>
+                              <option value="workspace_footer">Authenticated Workspace Footer</option>
+                            </select>
+                          </div>
+                          <div>
+                            <label htmlFor="ad-cta" className="block text-xs font-medium text-slate-700">
+                              CTA Button Label
+                            </label>
+                            <input
+                              id="ad-cta"
+                              type="text"
+                              value={adCtaLabel}
+                              onChange={(e) => setAdCtaLabel(e.target.value)}
+                              placeholder="Visit Partner"
+                              className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs text-slate-900"
+                            />
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                          <div>
+                            <label htmlFor="ad-target-url" className="block text-xs font-medium text-slate-700">
+                              Advertiser Target Link (Paste https:// URL)
+                            </label>
+                            <input
+                              id="ad-target-url"
+                              type="url"
+                              value={adTargetUrl}
+                              onChange={(e) => setAdTargetUrl(e.target.value)}
+                              placeholder="https://partner.example.in/offer"
+                              className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs text-slate-900"
+                            />
+                          </div>
+                          <div>
+                            <label htmlFor="ad-image-url" className="block text-xs font-medium text-slate-700">
+                              Banner Thumbnail URL (Optional https://)
+                            </label>
+                            <input
+                              id="ad-image-url"
+                              type="url"
+                              value={adImageUrl}
+                              onChange={(e) => setAdImageUrl(e.target.value)}
+                              placeholder="https://partner.example.in/banner.jpg"
+                              className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs text-slate-900"
+                            />
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                          <div>
+                            <label htmlFor="ad-headline" className="block text-xs font-medium text-slate-700">
+                              Sponsored Headline
+                            </label>
+                            <input
+                              id="ad-headline"
+                              type="text"
+                              value={adHeadline}
+                              onChange={(e) => setAdHeadline(e.target.value)}
+                              placeholder="Zero-Damage Home Relocation Across Metro Cities"
+                              className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs text-slate-900"
+                            />
+                          </div>
+                          <div>
+                            <label htmlFor="ad-desc" className="block text-xs font-medium text-slate-700">
+                              Short Offer Description
+                            </label>
+                            <input
+                              id="ad-desc"
+                              type="text"
+                              value={adDesc}
+                              onChange={(e) => setAdDesc(e.target.value)}
+                              placeholder="Flat 15% off for verified NivasDirect tenants & owners."
+                              className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs text-slate-900"
+                            />
+                          </div>
+                        </div>
+
+                        {adError && (
+                          <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-xs font-medium text-red-800">
+                            {adError}
+                          </div>
+                        )}
+
+                        <button
+                          type="submit"
+                          disabled={adSubmitting}
+                          data-testid="publish-ad-link-btn"
+                          className="rounded-lg bg-blue-900 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-60 cursor-pointer"
+                        >
+                          {adSubmitting ? 'Publishing Ad Slot...' : 'Publish Advertiser Link'}
+                        </button>
+                      </form>
+                    )}
+
+                    {/* Existing Developer Ad Inventory */}
+                    <div className="rounded-xl border border-slate-200 bg-white divide-y divide-slate-200">
+                      {ads.length === 0 ? (
+                        <p className="p-4 text-xs text-slate-500">
+                          No sponsored ad links published yet. Paste a partner link above to start.
+                        </p>
+                      ) : (
+                        ads.map((ad) => (
+                          <div
+                            key={ad.id}
+                            className="flex flex-col justify-between gap-3 p-4 sm:flex-row sm:items-center"
+                          >
+                            <div className="min-w-0">
+                              <p className="text-xs font-semibold text-blue-900">
+                                {ad.advertiserName} · Placement:{' '}
+                                <span className="font-mono">{ad.placement}</span> ·{' '}
+                                <span
+                                  className={
+                                    ad.active ? 'text-emerald-700' : 'text-slate-500'
+                                  }
+                                >
+                                  {ad.active ? 'LIVE' : 'PAUSED'}
+                                </span>
+                              </p>
+                              <p className="mt-0.5 text-sm font-bold text-slate-900 truncate">
+                                {ad.headline}
+                              </p>
+                              <a
+                                href={ad.targetUrl}
+                                target="_blank"
+                                rel="noopener noreferrer sponsored"
+                                className="inline-flex items-center gap-1 font-mono text-[11px] text-slate-500 hover:text-blue-900 truncate max-w-md"
+                              >
+                                {ad.targetUrl}
+                                <ExternalLink className="h-3 w-3 shrink-0" aria-hidden="true" />
+                              </a>
+                            </div>
+
+                            <div className="flex items-center gap-2 shrink-0">
+                              {onToggleAd && (
+                                <button
+                                  type="button"
+                                  onClick={() => onToggleAd(ad.id, !ad.active)}
+                                  className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 cursor-pointer"
+                                >
+                                  {ad.active ? 'Pause Ad' : 'Activate Ad'}
+                                </button>
+                              )}
+                              {onDeleteAd && (
+                                <button
+                                  type="button"
+                                  onClick={() => onDeleteAd(ad.id)}
+                                  className="rounded-lg border border-red-200 px-2.5 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50 cursor-pointer"
+                                >
+                                  Delete
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  </div>
+                )}
               </div>
             )}
+
+            <SponsoredAdSlot
+              ads={ads}
+              placement="workspace_footer"
+              onOpenBusinessContact={onOpenBusinessContact}
+            />
           </div>
         </div>
       )}

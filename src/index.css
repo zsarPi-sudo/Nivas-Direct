@@ -25,3 +25,39 @@
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }
+
+@keyframes chatbotFloat {
+  0%, 100% {
+    transform: translateY(0px) rotate(0deg);
+  }
+  50% {
+    transform: translateY(-4px) rotate(1.5deg);
+  }
+}
+
+@keyframes chatbotEyeBlink {
+  0%, 44%, 48%, 94%, 98%, 100% {
+    transform: scaleY(1);
+  }
+  46%, 96% {
+    transform: scaleY(0.15);
+  }
+}
+
+.chatbot-face-float {
+  animation: chatbotFloat 3.4s ease-in-out infinite;
+}
+
+.chatbot-eye-blink {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: chatbotEyeBlink 5s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chatbot-face-float,
+  .chatbot-eye-blink {
+    animation: none !important;
+  }
+}
+

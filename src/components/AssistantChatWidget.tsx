@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Bot, Filter, LayoutDashboard, Send, Sparkles, X } from 'lucide-react';
+import { Filter, LayoutDashboard, Send, X } from 'lucide-react';
 import type {
   AppLanguage,
   AssistantSuggestedFilters,
@@ -29,6 +29,39 @@ interface AssistantChatWidgetProps {
   onApplySearchFilters: (filters: AssistantSuggestedFilters) => void;
   onNavigateWorkspaceTab: (tab: WorkspaceTab) => void;
 }
+
+const BotFaceIcon: React.FC<{ size?: 'sm' | 'lg' }> = ({ size = 'lg' }) => {
+  const dim = size === 'lg' ? 'h-8 w-8' : 'h-6 w-6';
+  return (
+    <svg
+      viewBox="0 0 40 40"
+      fill="none"
+      aria-hidden="true"
+      className={`${dim} chatbot-face-float`}
+    >
+      {/* Antenna */}
+      <line x1="20" y1="3" x2="20" y2="8.5" stroke="#F59E0B" strokeWidth="2.4" strokeLinecap="round" />
+      <circle cx="20" cy="3" r="2.2" fill="#FBBF24" />
+      {/* Robot Head Shell */}
+      <rect x="6" y="9" width="28" height="23" rx="8" fill="#1E3A8A" stroke="#F8FAFC" strokeWidth="1.8" />
+      {/* Side Ears */}
+      <rect x="3" y="16" width="3" height="8" rx="1.5" fill="#F59E0B" />
+      <rect x="34" y="16" width="3" height="8" rx="1.5" fill="#F59E0B" />
+      {/* Visor Screen */}
+      <rect x="10" y="13.5" width="20" height="12" rx="4.5" fill="#0F172A" />
+      {/* Blinking Eyes */}
+      <circle cx="15.5" cy="19.5" r="2.1" fill="#38BDF8" className="chatbot-eye-blink" />
+      <circle cx="24.5" cy="19.5" r="2.1" fill="#38BDF8" className="chatbot-eye-blink" />
+      {/* Friendly Smile */}
+      <path
+        d="M15.5 27.2C16.9 28.9 23.1 28.9 24.5 27.2"
+        stroke="#FBBF24"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+};
 
 export const AssistantChatWidget: React.FC<AssistantChatWidgetProps> = ({
   language,
@@ -129,16 +162,18 @@ export const AssistantChatWidget: React.FC<AssistantChatWidgetProps> = ({
   };
 
   return (
-    <div className="fixed bottom-4 left-4 z-40">
+    <div className="fixed bottom-4 right-4 z-40">
       {!isOpen ? (
         <button
           type="button"
           onClick={() => setIsOpen(true)}
           data-testid="open-ai-assistant"
-          className="inline-flex items-center gap-2 rounded-full bg-slate-900 px-4 py-3 text-xs font-semibold text-white shadow-lg transition-transform hover:scale-[1.02] hover:bg-slate-800 cursor-pointer"
+          aria-label={t(language, 'assistantTitle')}
+          title={t(language, 'assistantTitle')}
+          className="group relative flex h-14 w-14 items-center justify-center rounded-full border-2 border-white bg-slate-900 text-white shadow-xl transition-transform hover:scale-105 hover:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-900 focus:ring-offset-2 cursor-pointer"
         >
-          <Sparkles className="h-4 w-4 text-amber-400" aria-hidden="true" />
-          <span>{t(language, 'assistantTitle')}</span>
+          <BotFaceIcon size="lg" />
+          <span className="sr-only">{t(language, 'assistantTitle')}</span>
         </button>
       ) : (
         <div
@@ -147,8 +182,8 @@ export const AssistantChatWidget: React.FC<AssistantChatWidgetProps> = ({
           className="flex h-[480px] w-[min(92vw,390px)] flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xl"
         >
           <div className="flex items-center justify-between border-b border-slate-200 bg-slate-900 px-4 py-3 text-white">
-            <div className="flex items-center gap-2">
-              <Bot className="h-4 w-4 text-amber-400" aria-hidden="true" />
+            <div className="flex items-center gap-2.5">
+              <BotFaceIcon size="sm" />
               <div>
                 <p className="text-xs font-bold">{t(language, 'assistantTitle')}</p>
                 <p className="text-[10px] text-slate-300">
